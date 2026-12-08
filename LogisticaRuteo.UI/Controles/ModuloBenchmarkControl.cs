@@ -1,0 +1,495 @@
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Windows.Forms;
+using LogisticaRuteo.DataStructures.Ordenamiento;
+using LogisticaRuteo.Domain.Entities;
+using LogisticaRuteo.Domain.Enums;
+using LogisticaRuteo.Services.Servicios;
+using LogisticaRuteo.UI.Tema;
+
+namespace LogisticaRuteo.UI.Controles;
+
+/// <summary>
+/// Módulo 5: Ordenamiento Masivo (QuickSort / MergeSort / InsertionSort) y Banco de Pruebas Empírico
+/// asíncrono para 10,000, 50,000 y 100,000 registros con gráficas GDI+ comparativas vs. complejidad teórica.
+/// </summary>
+public sealed class ModuloBenchmarkControl : UserControl
+{
+    private readonly BenchmarkService _benchmarkService;
+
+    private ComboBox _cmbCriterio = null!;
+    private Button _btnEjecutarCompleto = null!;
+    private Button _btnCancelar = null!;
+    private ProgressBar _pbProgreso = null!;
+    private Label _lblEstado = null!;
+    private DataGridView _gridOrdenamiento = null!;
+    private DataGridView _gridBusquedas = null!;
+    private LienzoGraficaBenchmark _lienzoGrafica = null!;
+    private ComboBox _cmbVistaGrafica = null!;
+
+    private CancellationTokenSource? _cts;
+    private ResultadoOrdenamientoBenchmark[] _ultimosOrdenamientos = [];
+    private ResultadoBusquedaBenchmark[] _ultimasBusquedas = [];
+
+    /// <summary>
+    /// Inicializa el módulo de ordenamiento masivo y banco de pruebas.
+    /// </summary>
+    public ModuloBenchmarkControl(BenchmarkService benchmarkService)
+    {
+        _benchmarkService = benchmarkService;
+        BackColor = TemaVisual.FondoContenido;
+        Dock = DockStyle.Fill;
+        Padding = new Padding(14);
+        ConstruirInterfaz();
+    }
+
+    private void ConstruirInterfaz()
+    {
+        var layout = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 3
+        };
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 118));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 48));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 52));
+
+        // 1. Panel de Control Asíncrono y Lotes Rápidos
+        Panel cardControl = TemaVisual.CrearTarjeta("Banco de Pruebas Empírico (10,000 | 50,000 | 100,000 Registros Aleatorios)");
+        cardControl.Dock = DockStyle.Fill;
+        cardControl.Margin = new Padding(0, 0, 0, 10);
+
+        var filaBotones = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 42, Padding = new Padding(0, 4, 0, 0) };
+        _cmbCriterio = new ComboBox { Width = 145, DropDownStyle = ComboBoxStyle.DropDownList };
+        _cmbCriterio.Items.AddRange([CriterioOrdenamiento.Peso, CriterioOrdenamiento.CodigoPostal, CriterioOrdenamiento.Urgencia]);
+        _cmbCriterio.SelectedIndex = 0;
+
+        _btnEjecutarCompleto = TemaVisual.CrearBoton("Ejecutar Benchmark Completo (10k / 50k / 100k)", TemaVisual.CianPrimario);
+        _btnEjecutarCompleto.Width = 310;
+        _btnEjecutarCompleto.Click += async (_, _) => await EjecutarBenchmarkCompletoAsync();
+
+        _btnCancelar = TemaVisual.CrearBoton("Cancelar", TemaVisual.Carmesi);
+        _btnCancelar.Width = 95;
+        _btnCancelar.Enabled = false;
+        _btnCancelar.Click += (_, _) => _cts?.Cancel();
+
+        Button btn10k = TemaVisual.CrearBoton("QuickSort 10k", TemaVisual.PizarraMedio);
+        btn10k.Width = 110;
+        btn10k.Click += async (_, _) => await EjecutarPruebaRapidaAsync(10_000);
+
+        Button btn50k = TemaVisual.CrearBoton("QuickSort 50k", TemaVisual.PizarraMedio);
+        btn50k.Width = 110;
+        btn50k.Click += async (_, _) => await EjecutarPruebaRapidaAsync(50_000);
+
+        Button btn100k = TemaVisual.CrearBoton("QuickSort 100k", TemaVisual.Esmeralda);
+        btn100k.Width = 120;
+        btn100k.Click += async (_, _) => await EjecutarPruebaRapidaAsync(100_000);
+
+        filaBotones.Controls.AddRange([
+            new Label { Text = "Criterio:", AutoSize = true, Margin = new Padding(0, 8, 4, 0) },
+            _cmbCriterio,
+            _btnEjecutarCompleto,
+            _btnCancelar,
+            btn10k,
+            btn50k,
+            btn100k
+        ]);
+
+        _pbProgreso = new ProgressBar { Dock = DockStyle.Top, Height = 18 };
+        _lblEstado = new Label
+        {
+            Text = "Listo. Presione 'Ejecutar Benchmark Completo' para medir tiempos reales de CPU sin congelar la UI.",
+            Font = TemaVisual.FuenteNormal,
+            ForeColor = TemaVisual.TextoSecundario,
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleLeft
+        };
+
+        cardControl.Controls.Add(_lblEstado);
+        cardControl.Controls.Add(_pbProgreso);
+        cardControl.Controls.Add(filaBotones);
+        _lblEstado.BringToFront();
+
+        // 2. Tablas Comparativas (Ordenamiento y Búsqueda)
+        var splitTablas = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0, 0, 0, 10) };
+        splitTablas.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 55));
+        splitTablas.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 45));
+
+        Panel cardOrd = TemaVisual.CrearTarjeta("Tiempos de Ordenamiento (Wall ms vs CPU ms)");
+        cardOrd.Dock = DockStyle.Fill;
+        cardOrd.Margin = new Padding(0, 0, 10, 0);
+        _gridOrdenamiento = new DataGridView { Dock = DockStyle.Fill };
+        TemaVisual.EstilizarGrid(_gridOrdenamiento);
+        _gridOrdenamiento.Columns.Add("N", "Lote (N)");
+        _gridOrdenamiento.Columns.Add("Algoritmo", "Algoritmo");
+        _gridOrdenamiento.Columns.Add("Complejidad", "O Teórica");
+        _gridOrdenamiento.Columns.Add("WallMs", "Reloj (ms)");
+        _gridOrdenamiento.Columns.Add("CpuMs", "CPU (ms)");
+        _gridOrdenamiento.Columns.Add("Cmp", "Comparaciones");
+        _gridOrdenamiento.Columns["N"]!.Width = 75;
+        cardOrd.Controls.Add(_gridOrdenamiento);
+        _gridOrdenamiento.BringToFront();
+
+        Panel cardBusq = TemaVisual.CrearTarjeta("Comparativa Búsqueda (250 consultas por lote)");
+        cardBusq.Dock = DockStyle.Fill;
+        _gridBusquedas = new DataGridView { Dock = DockStyle.Fill };
+        TemaVisual.EstilizarGrid(_gridBusquedas);
+        _gridBusquedas.Columns.Add("N", "Lote (N)");
+        _gridBusquedas.Columns.Add("Hash", "Hash (ms)");
+        _gridBusquedas.Columns.Add("Abb", "ABB (ms)");
+        _gridBusquedas.Columns.Add("Sec", "Secuencial (ms)");
+        _gridBusquedas.Columns.Add("CmpHash", "Cmp Hash");
+        _gridBusquedas.Columns.Add("CmpAbb", "Cmp ABB");
+        _gridBusquedas.Columns.Add("CmpSec", "Cmp Sec.");
+        cardBusq.Controls.Add(_gridBusquedas);
+        _gridBusquedas.BringToFront();
+
+        splitTablas.Controls.Add(cardOrd, 0, 0);
+        splitTablas.Controls.Add(cardBusq, 1, 0);
+
+        // 3. Gráfica Comparativa GDI+ (Curvas Empíricas vs Complejidad Teórica)
+        Panel cardGrafica = TemaVisual.CrearTarjeta("Gráfica Comparativa de Rendimiento (Empírica vs. Complejidad Teórica)");
+        cardGrafica.Dock = DockStyle.Fill;
+
+        _cmbVistaGrafica = new ComboBox { Dock = DockStyle.Top, DropDownStyle = ComboBoxStyle.DropDownList };
+        _cmbVistaGrafica.Items.AddRange([
+            "Ordenamiento: QuickSort vs MergeSort vs Curva Teórica O(n log n)",
+            "Ordenamiento: O(n log n) vs InsertionSort O(n²)",
+            "Búsqueda: Tabla Hash O(1) vs ABB O(log n) vs Secuencial O(n)"
+        ]);
+        _cmbVistaGrafica.SelectedIndex = 0;
+        _cmbVistaGrafica.SelectedIndexChanged += (_, _) =>
+        {
+            _lienzoGrafica.ActualizarDatos(_ultimosOrdenamientos, _ultimasBusquedas, _cmbVistaGrafica.SelectedIndex);
+        };
+
+        _lienzoGrafica = new LienzoGraficaBenchmark { Dock = DockStyle.Fill };
+        cardGrafica.Controls.Add(_lienzoGrafica);
+        cardGrafica.Controls.Add(_cmbVistaGrafica);
+        _lienzoGrafica.BringToFront();
+
+        layout.Controls.Add(cardControl, 0, 0);
+        layout.Controls.Add(splitTablas, 0, 1);
+        layout.Controls.Add(cardGrafica, 0, 2);
+        Controls.Add(layout);
+    }
+
+    private async Task EjecutarBenchmarkCompletoAsync()
+    {
+        _cts?.Dispose();
+        _cts = new CancellationTokenSource();
+        ConfigurarEstadoEjecucion(true);
+
+        var criterio = (CriterioOrdenamiento)(_cmbCriterio.SelectedItem ?? CriterioOrdenamiento.Peso);
+        var progreso = new Progress<ProgresoBenchmark>(p =>
+        {
+            _pbProgreso.Value = Math.Clamp(p.Porcentaje, 0, 100);
+            _lblEstado.Text = p.Etapa;
+        });
+
+        try
+        {
+            var resultado = await _benchmarkService.EjecutarBateriaCompletaAsync(criterio, progreso, _cts.Token);
+            _ultimosOrdenamientos = resultado.Ordenamientos;
+            _ultimasBusquedas = resultado.Busquedas;
+
+            PoblarTablaOrdenamientos();
+            PoblarTablaBusquedas();
+            _lienzoGrafica.ActualizarDatos(_ultimosOrdenamientos, _ultimasBusquedas, _cmbVistaGrafica.SelectedIndex);
+        }
+        catch (OperationCanceledException)
+        {
+            _lblEstado.Text = "Ejecución cancelada por el usuario.";
+            _pbProgreso.Value = 0;
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(ex.Message, "Error en Benchmark", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        finally
+        {
+            ConfigurarEstadoEjecucion(false);
+        }
+    }
+
+    private async Task EjecutarPruebaRapidaAsync(int n)
+    {
+        ConfigurarEstadoEjecucion(true);
+        _pbProgreso.Value = 30;
+        _lblEstado.Text = $"Generando y ordenando {n:N0} paquetes con QuickSort propio...";
+        var criterio = (CriterioOrdenamiento)(_cmbCriterio.SelectedItem ?? CriterioOrdenamiento.Peso);
+
+        try
+        {
+            ResultadoOrdenamientoBenchmark res = await Task.Run(() =>
+            {
+                Paquete[] lote = GeneradorDatosAleatorios.GenerarLotePaquetes(n, semilla: n);
+                return _benchmarkService.OrdenarLoteIndividual(lote, criterio, new QuickSortOrdenador<Paquete>());
+            });
+
+            _gridOrdenamiento.Rows.Add(
+                res.TamanoLote.ToString("N0"),
+                res.Algoritmo,
+                res.ComplejidadTeorica,
+                res.TiempoWallMs.ToString("F3"),
+                res.TiempoCpuMs.ToString("F3"),
+                res.Comparaciones.ToString("N0"));
+
+            _pbProgreso.Value = 100;
+            _lblEstado.Text = $"Lote de {n:N0} ordenado por {criterio} en {res.TiempoWallMs:F2} ms ({res.Comparaciones:N0} comparaciones). Verificado={res.VerificadoOrdenado}.";
+        }
+        finally
+        {
+            ConfigurarEstadoEjecucion(false);
+        }
+    }
+
+    private void PoblarTablaOrdenamientos()
+    {
+        _gridOrdenamiento.Rows.Clear();
+        foreach (ResultadoOrdenamientoBenchmark r in _ultimosOrdenamientos)
+        {
+            _gridOrdenamiento.Rows.Add(
+                r.TamanoLote.ToString("N0"),
+                r.Algoritmo,
+                r.ComplejidadTeorica,
+                r.TiempoWallMs.ToString("F3"),
+                r.TiempoCpuMs.ToString("F3"),
+                r.Comparaciones.ToString("N0"));
+        }
+    }
+
+    private void PoblarTablaBusquedas()
+    {
+        _gridBusquedas.Rows.Clear();
+        foreach (ResultadoBusquedaBenchmark b in _ultimasBusquedas)
+        {
+            _gridBusquedas.Rows.Add(
+                b.TamanoLote.ToString("N0"),
+                b.TiempoHashMs.ToString("F4"),
+                b.TiempoAbbMs.ToString("F4"),
+                b.TiempoSecuencialMs.ToString("F4"),
+                b.PromedioComparacionesHash.ToString("F2"),
+                b.PromedioComparacionesAbb.ToString("F2"),
+                b.PromedioComparacionesSecuencial.ToString("F1"));
+        }
+    }
+
+    private void ConfigurarEstadoEjecucion(bool ejecutando)
+    {
+        _btnEjecutarCompleto.Enabled = !ejecutando;
+        _cmbCriterio.Enabled = !ejecutando;
+        _btnCancelar.Enabled = ejecutando;
+    }
+
+    /// <summary>
+    /// Lienzo GDI+ con doble búfer para trazar curvas empíricas y teóricas de rendimiento.
+    /// </summary>
+    private sealed class LienzoGraficaBenchmark : Panel
+    {
+        private ResultadoOrdenamientoBenchmark[] _ord = [];
+        private ResultadoBusquedaBenchmark[] _busq = [];
+        private int _modo;
+
+        public LienzoGraficaBenchmark()
+        {
+            DoubleBuffered = true;
+            BackColor = Color.White;
+            Resize += (_, _) => Invalidate();
+        }
+
+        public void ActualizarDatos(ResultadoOrdenamientoBenchmark[] ord, ResultadoBusquedaBenchmark[] busq, int modo)
+        {
+            _ord = ord;
+            _busq = busq;
+            _modo = modo;
+            Invalidate();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+
+            if (_ord.Length == 0 && _busq.Length == 0)
+            {
+                using var f = new Font("Segoe UI", 10F, FontStyle.Italic);
+                g.DrawString("Ejecute el Banco Completo (10k / 50k / 100k) para visualizar las curvas empíricas vs teóricas.",
+                    f, Brushes.Gray, 24, Height / 2 - 12);
+                return;
+            }
+
+            int mIzq = 68, mDer = 24, mSup = 26, mInf = 38;
+            int w = Math.Max(120, Width - mIzq - mDer);
+            int h = Math.Max(80, Height - mSup - mInf);
+
+            // Ejes y cuadrícula
+            using var penEje = new Pen(TemaVisual.PizarraMedio, 1.5F);
+            using var penGrid = new Pen(TemaVisual.BordeSuave, 1F) { DashStyle = DashStyle.Dot };
+            using var fontEje = new Font("Segoe UI", 8F);
+
+            g.DrawLine(penEje, mIzq, mSup, mIzq, mSup + h);
+            g.DrawLine(penEje, mIzq, mSup + h, mIzq + w, mSup + h);
+
+            if (_modo == 2 && _busq.Length > 0)
+            {
+                DibujarGraficaBusqueda(g, mIzq, mSup, w, h, penGrid, fontEje);
+            }
+            else if (_ord.Length > 0)
+            {
+                DibujarGraficaOrdenamiento(g, mIzq, mSup, w, h, penGrid, fontEje, incluirCuadratico: _modo == 1);
+            }
+        }
+
+        private void DibujarGraficaOrdenamiento(
+            Graphics g,
+            int mIzq,
+            int mSup,
+            int w,
+            int h,
+            Pen penGrid,
+            Font fontEje,
+            bool incluirCuadratico)
+        {
+            int[] tamanos = BenchmarkService.TamanosOficiales;
+            var ysQuick = new double[tamanos.Length];
+            var ysMerge = new double[tamanos.Length];
+            var ysInsert = new double[tamanos.Length];
+            var ysTeorica = new double[tamanos.Length];
+
+            for (int t = 0; t < tamanos.Length; t++)
+            {
+                int n = tamanos[t];
+                for (int i = 0; i < _ord.Length; i++)
+                {
+                    if (_ord[i].TamanoLote != n) continue;
+                    if (_ord[i].Algoritmo.StartsWith("QuickSort", StringComparison.Ordinal))
+                        ysQuick[t] = _ord[i].TiempoWallMs;
+                    else if (_ord[i].Algoritmo.StartsWith("MergeSort", StringComparison.Ordinal))
+                        ysMerge[t] = _ord[i].TiempoWallMs;
+                    else if (_ord[i].Algoritmo.StartsWith("InsertionSort", StringComparison.Ordinal))
+                        ysInsert[t] = _ord[i].TiempoWallMs;
+                }
+            }
+
+            // Escalamos la curva teórica O(n log n) al punto inicial de QuickSort para comparar pendiente real vs teórica
+            double baseNLogN = tamanos[0] * Math.Log2(tamanos[0]);
+            for (int t = 0; t < tamanos.Length; t++)
+            {
+                double nLogN = tamanos[t] * Math.Log2(tamanos[t]);
+                ysTeorica[t] = ysQuick[0] * (nLogN / Math.Max(1.0, baseNLogN));
+            }
+
+            double maxY = 1.0;
+            for (int t = 0; t < tamanos.Length; t++)
+            {
+                maxY = Math.Max(maxY, Math.Max(ysQuick[t], Math.Max(ysMerge[t], ysTeorica[t])));
+                if (incluirCuadratico)
+                    maxY = Math.Max(maxY, ysInsert[t]);
+            }
+            maxY *= 1.15;
+
+            DibujarGrillaY(g, mIzq, mSup, w, h, maxY, "ms", penGrid, fontEje);
+            DibujarEtiquetasX(g, mIzq, mSup, w, h, tamanos, fontEje);
+
+            TrazarSerie(g, mIzq, mSup, w, h, tamanos, ysQuick, maxY, TemaVisual.CianPrimario, false);
+            TrazarSerie(g, mIzq, mSup, w, h, tamanos, ysMerge, maxY, TemaVisual.Esmeralda, false);
+            TrazarSerie(g, mIzq, mSup, w, h, tamanos, ysTeorica, maxY, TemaVisual.AmbarPrioridad, true);
+            if (incluirCuadratico)
+                TrazarSerie(g, mIzq, mSup, w, h, tamanos, ysInsert, maxY, TemaVisual.Carmesi, false);
+
+            // Leyenda
+            int lx = mIzq + 16;
+            DibujarItemLeyenda(g, ref lx, 6, "QuickSort (Empírico)", TemaVisual.CianPrimario);
+            DibujarItemLeyenda(g, ref lx, 6, "MergeSort (Empírico)", TemaVisual.Esmeralda);
+            DibujarItemLeyenda(g, ref lx, 6, "Teórica O(n log n)", TemaVisual.AmbarPrioridad);
+            if (incluirCuadratico)
+                DibujarItemLeyenda(g, ref lx, 6, "InsertionSort O(n²)", TemaVisual.Carmesi);
+        }
+
+        private void DibujarGraficaBusqueda(Graphics g, int mIzq, int mSup, int w, int h, Pen penGrid, Font fontEje)
+        {
+            int[] tamanos = new int[_busq.Length];
+            var ysHash = new double[_busq.Length];
+            var ysAbb = new double[_busq.Length];
+            var ysSec = new double[_busq.Length];
+
+            double maxY = 0.01;
+            for (int i = 0; i < _busq.Length; i++)
+            {
+                tamanos[i] = _busq[i].TamanoLote;
+                ysHash[i] = _busq[i].TiempoHashMs;
+                ysAbb[i] = _busq[i].TiempoAbbMs;
+                ysSec[i] = _busq[i].TiempoSecuencialMs;
+                maxY = Math.Max(maxY, Math.Max(ysHash[i], Math.Max(ysAbb[i], ysSec[i])));
+            }
+            maxY *= 1.15;
+
+            DibujarGrillaY(g, mIzq, mSup, w, h, maxY, "ms", penGrid, fontEje);
+            DibujarEtiquetasX(g, mIzq, mSup, w, h, tamanos, fontEje);
+
+            TrazarSerie(g, mIzq, mSup, w, h, tamanos, ysSec, maxY, TemaVisual.Carmesi, false);
+            TrazarSerie(g, mIzq, mSup, w, h, tamanos, ysAbb, maxY, TemaVisual.AmbarPrioridad, false);
+            TrazarSerie(g, mIzq, mSup, w, h, tamanos, ysHash, maxY, TemaVisual.Esmeralda, false);
+
+            int lx = mIzq + 16;
+            DibujarItemLeyenda(g, ref lx, 6, "Secuencial O(n)", TemaVisual.Carmesi);
+            DibujarItemLeyenda(g, ref lx, 6, "ABB O(log n)", TemaVisual.AmbarPrioridad);
+            DibujarItemLeyenda(g, ref lx, 6, "Tabla Hash O(1)", TemaVisual.Esmeralda);
+        }
+
+        private static void DibujarGrillaY(Graphics g, int mIzq, int mSup, int w, int h, double maxY, string unidad, Pen penGrid, Font fontEje)
+        {
+            for (int i = 1; i <= 4; i++)
+            {
+                float y = mSup + h - (h * i / 4F);
+                g.DrawLine(penGrid, mIzq, y, mIzq + w, y);
+                double val = maxY * i / 4.0;
+                g.DrawString($"{val:F1} {unidad}", fontEje, Brushes.DimGray, 4, y - 7);
+            }
+        }
+
+        private static void DibujarEtiquetasX(Graphics g, int mIzq, int mSup, int w, int h, int[] tamanos, Font fontEje)
+        {
+            for (int i = 0; i < tamanos.Length; i++)
+            {
+                float x = mIzq + (tamanos.Length == 1 ? w / 2F : (w * (i + 0.1F)) / (tamanos.Length - 0.8F));
+                string txt = $"{tamanos[i]:N0}";
+                SizeF sz = g.MeasureString(txt, fontEje);
+                g.DrawString(txt, fontEje, Brushes.DimGray, x - sz.Width / 2F, mSup + h + 6);
+            }
+        }
+
+        private static void TrazarSerie(Graphics g, int mIzq, int mSup, int w, int h, int[] xs, double[] ys, double maxY, Color color, bool punteada)
+        {
+            if (xs.Length == 0) return;
+            var pts = new PointF[xs.Length];
+            for (int i = 0; i < xs.Length; i++)
+            {
+                float x = mIzq + (xs.Length == 1 ? w / 2F : (w * (i + 0.1F)) / (xs.Length - 0.8F));
+                float y = mSup + h - (float)((ys[i] / maxY) * h);
+                pts[i] = new PointF(x, Math.Clamp(y, mSup, mSup + h));
+            }
+
+            using var pen = new Pen(color, 2.5F);
+            if (punteada) pen.DashStyle = DashStyle.Dash;
+            if (pts.Length > 1)
+                g.DrawLines(pen, pts);
+
+            using var brush = new SolidBrush(color);
+            for (int i = 0; i < pts.Length; i++)
+                g.FillEllipse(brush, pts[i].X - 4, pts[i].Y - 4, 8, 8);
+        }
+
+        private static void DibujarItemLeyenda(Graphics g, ref int x, int y, string texto, Color color)
+        {
+            using var brush = new SolidBrush(color);
+            using var font = new Font("Segoe UI", 8F, FontStyle.Bold);
+            g.FillRectangle(brush, x, y + 3, 12, 10);
+            g.DrawString(texto, font, Brushes.Black, x + 16, y);
+            x += 16 + (int)g.MeasureString(texto, font).Width + 16;
+        }
+    }
+}

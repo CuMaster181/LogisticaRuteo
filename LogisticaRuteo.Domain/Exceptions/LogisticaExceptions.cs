@@ -1,0 +1,144 @@
+namespace LogisticaRuteo.Domain.Exceptions;
+
+/// <summary>
+/// Excepción base del dominio logístico para errores de reglas de negocio.
+/// </summary>
+public class LogisticaException : Exception
+{
+    /// <summary>
+    /// Inicializa una nueva instancia con un mensaje descriptivo.
+    /// </summary>
+    public LogisticaException(string message) : base(message) { }
+
+    /// <summary>
+    /// Inicializa una nueva instancia con un mensaje descriptivo y excepción interna.
+    /// </summary>
+    public LogisticaException(string message, Exception innerException) : base(message, innerException) { }
+}
+
+/// <summary>
+/// Excepción lanzada al intentar consultar o extraer elementos de una estructura de datos vacía.
+/// Hereda de <see cref="InvalidOperationException"/> para compatibilidad estándar.
+/// </summary>
+public sealed class EstructuraVaciaException : InvalidOperationException
+{
+    /// <summary>
+    /// Nombre de la estructura que originó la excepción.
+    /// </summary>
+    public string NombreEstructura { get; }
+
+    /// <summary>
+    /// Inicializa una nueva instancia indicando la estructura vacía.
+    /// </summary>
+    public EstructuraVaciaException(string nombreEstructura, string? message = null)
+        : base(message ?? $"La estructura '{nombreEstructura}' se encuentra vacía; no es posible extraer o consultar elementos.")
+    {
+        NombreEstructura = nombreEstructura;
+    }
+}
+
+/// <summary>
+/// Excepción lanzada cuando una estructura con capacidad acotada alcanza su límite máximo.
+/// </summary>
+public sealed class DesbordamientoEstructuraException : InvalidOperationException
+{
+    /// <summary>
+    /// Capacidad máxima permitida por la estructura.
+    /// </summary>
+    public int CapacidadMaxima { get; }
+
+    /// <summary>
+    /// Inicializa una nueva instancia detallando la capacidad alcanzada.
+    /// </summary>
+    public DesbordamientoEstructuraException(string nombreEstructura, int capacidadMaxima)
+        : base($"Desbordamiento en '{nombreEstructura}': se alcanzó la capacidad máxima de {capacidadMaxima} elementos.")
+    {
+        CapacidadMaxima = capacidadMaxima;
+    }
+}
+
+/// <summary>
+/// Excepción lanzada cuando la asignación de carga supera el peso o volumen máximo de un vehículo.
+/// </summary>
+public sealed class CapacidadVehiculoExcedidaException : LogisticaException
+{
+    /// <summary>
+    /// Identificador del vehículo afectado.
+    /// </summary>
+    public string VehiculoId { get; }
+
+    /// <summary>
+    /// Inicializa una nueva instancia con el detalle del exceso de capacidad.
+    /// </summary>
+    public CapacidadVehiculoExcedidaException(string vehiculoId, string message)
+        : base(message)
+    {
+        VehiculoId = vehiculoId;
+    }
+}
+
+/// <summary>
+/// Excepción lanzada al intentar registrar una clave o identificador duplicado.
+/// </summary>
+public sealed class ElementoDuplicadoException : LogisticaException
+{
+    /// <summary>
+    /// Clave duplicada que provocó el conflicto.
+    /// </summary>
+    public string Clave { get; }
+
+    /// <summary>
+    /// Inicializa una nueva instancia con la clave duplicada.
+    /// </summary>
+    public ElementoDuplicadoException(string clave, string? message = null)
+        : base(message ?? $"Ya existe un elemento registrado con la clave '{clave}'.")
+    {
+        Clave = clave;
+    }
+}
+
+/// <summary>
+/// Excepción lanzada cuando un recurso o clave solicitada no existe en la estructura.
+/// </summary>
+public sealed class ElementoNoEncontradoException : LogisticaException
+{
+    /// <summary>
+    /// Clave buscada que no fue localizada.
+    /// </summary>
+    public string Clave { get; }
+
+    /// <summary>
+    /// Inicializa una nueva instancia con la clave no encontrada.
+    /// </summary>
+    public ElementoNoEncontradoException(string clave, string? message = null)
+        : base(message ?? $"No se encontró ningún elemento con la clave '{clave}'.")
+    {
+        Clave = clave;
+    }
+}
+
+/// <summary>
+/// Excepción de dominio para escenarios donde no existe ruta conectada entre origen y destino.
+/// </summary>
+public sealed class RutaNoEncontradaException : LogisticaException
+{
+    /// <summary>
+    /// Identificador del nodo de origen.
+    /// </summary>
+    public string OrigenId { get; }
+
+    /// <summary>
+    /// Identificador del nodo de destino.
+    /// </summary>
+    public string DestinoId { get; }
+
+    /// <summary>
+    /// Inicializa una nueva instancia con los nodos desconectados.
+    /// </summary>
+    public RutaNoEncontradaException(string origenId, string destinoId)
+        : base($"No existe una ruta conectada entre el nodo '{origenId}' y el nodo '{destinoId}'.")
+    {
+        OrigenId = origenId;
+        DestinoId = destinoId;
+    }
+}
