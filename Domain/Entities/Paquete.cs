@@ -74,8 +74,8 @@ public sealed class Paquete
         TipoServicio servicio,
         int nivelUrgencia,
         string descripcion,
-        string nodoDestinoId = "",
-        string almacenOrigenId = "ALM-NORTE")
+        string almacenOrigenId,
+        string nodoDestinoId = "")
     {
         if (string.IsNullOrWhiteSpace(numeroGuia))
             throw new ArgumentException("El número de guía es obligatorio.", nameof(numeroGuia));
@@ -85,6 +85,8 @@ public sealed class Paquete
             throw new ArgumentOutOfRangeException(nameof(volumenM3), "El volumen debe ser mayor a cero.");
         if (codigoPostal < 0 || codigoPostal > 99999)
             throw new ArgumentOutOfRangeException(nameof(codigoPostal), "El código postal debe estar entre 00000 y 99999.");
+        if (string.IsNullOrWhiteSpace(almacenOrigenId))
+            throw new ArgumentException("Todo paquete debe indicar el almacén físico donde reside.", nameof(almacenOrigenId));
 
         NumeroGuia = numeroGuia.Trim().ToUpperInvariant();
         PesoKg = Math.Round(pesoKg, 3);
@@ -93,7 +95,7 @@ public sealed class Paquete
         Servicio = servicio;
         NivelUrgencia = Math.Clamp(nivelUrgencia, 1, 5);
         Descripcion = string.IsNullOrWhiteSpace(descripcion) ? "Paquete general" : descripcion.Trim();
-        AlmacenOrigenId = string.IsNullOrWhiteSpace(almacenOrigenId) ? "ALM-NORTE" : almacenOrigenId.Trim().ToUpperInvariant();
+        AlmacenOrigenId = almacenOrigenId.Trim().ToUpperInvariant();
         NodoDestinoId = nodoDestinoId?.Trim().ToUpperInvariant() ?? string.Empty;
         FechaRegistro = DateTime.Now;
     }

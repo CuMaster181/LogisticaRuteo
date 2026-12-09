@@ -174,3 +174,42 @@ public sealed class RutaNoEncontradaException : LogisticaException
         DestinoId = destinoId;
     }
 }
+
+/// <summary>
+/// Se lanza al intentar eliminar un nodo de la red que aún tiene paquetes activos asociados
+/// (almacenados físicamente en él o con destino hacia él). Indica si se requiere un nodo de reemplazo.
+/// </summary>
+public sealed class NodoConPaquetesException : LogisticaException
+{
+    /// <summary>
+    /// Identificador del nodo que se intentó eliminar.
+    /// </summary>
+    public string NodoId { get; }
+
+    /// <summary>
+    /// Cantidad de paquetes activos almacenados físicamente en el nodo.
+    /// </summary>
+    public int PaquetesAlmacenados { get; }
+
+    /// <summary>
+    /// Cantidad de paquetes activos con destino hacia el nodo.
+    /// </summary>
+    public int PaquetesConDestino { get; }
+
+    /// <summary>
+    /// Verdadero si los paquetes con destino pueden reasignarse a otro nodo indicando un reemplazo.
+    /// </summary>
+    public bool RequiereReemplazo { get; }
+
+    /// <summary>
+    /// Inicializa la excepción con el detalle de paquetes bloqueantes.
+    /// </summary>
+    public NodoConPaquetesException(string nodoId, int paquetesAlmacenados, int paquetesConDestino, bool requiereReemplazo, string message)
+        : base(message)
+    {
+        NodoId = nodoId;
+        PaquetesAlmacenados = paquetesAlmacenados;
+        PaquetesConDestino = paquetesConDestino;
+        RequiereReemplazo = requiereReemplazo;
+    }
+}

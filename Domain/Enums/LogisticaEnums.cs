@@ -130,3 +130,21 @@ public enum TipoOperacionTraza
     /// </summary>
     DespachoRuta = 4
 }
+
+/// <summary>
+/// Utilidades de presentación para los niveles de la jerarquía logística.
+/// </summary>
+public static class TipoNodoExtensiones
+{
+    /// <summary>
+    /// Etiqueta legible en español del nivel de la red logística.
+    /// </summary>
+    public static string Etiqueta(this TipoNodo tipo) => tipo switch
+    {
+        TipoNodo.Almacen => "Almacén",
+        TipoNodo.CentroClasificacion => "Centro de Clasificación",
+        TipoNodo.CentroDistribucion => "Centro de Distribución",
+        TipoNodo.PuntoRecogida => "Punto de Recogida",
+        _ => tipo.ToString()
+    };
+}

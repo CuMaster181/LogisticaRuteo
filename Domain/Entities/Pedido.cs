@@ -91,6 +91,16 @@ public sealed class Pedido
     }
 
     /// <summary>
+    /// Indica si el pedido aún espera en el buffer de recepción o en la cola de prioridad (sin salir del almacén).
+    /// </summary>
+    public bool EstaPendiente => Estado is EstadoPedido.EnRecepcion or EstadoPedido.EnColaDespacho;
+
+    /// <summary>
+    /// Indica si el pedido sigue activo en la red (no entregado ni cancelado).
+    /// </summary>
+    public bool EstaActivo => Estado is not (EstadoPedido.Entregado or EstadoPedido.Cancelado);
+
+    /// <summary>
     /// Representación legible del pedido.
     /// </summary>
     public override string ToString() =>

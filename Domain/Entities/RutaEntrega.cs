@@ -194,4 +194,14 @@ public sealed class ResultadoDespachoConsolidado
     /// Hoja de ruta detallada con entregas parada por parada y carga total consolidada.
     /// </summary>
     public string HojaDeRutaConsolidada { get; init; } = string.Empty;
+
+    /// <summary>
+    /// Peso total en kilogramos del camión tras la consolidación.
+    /// </summary>
+    public double CargaTotalKg { get; init; }
+
+    /// <summary>
+    /// Volumen total en metros cúbicos del camión tras la consolidación.
+    /// </summary>
+    public double CargaTotalM3 { get; init; }
 }
