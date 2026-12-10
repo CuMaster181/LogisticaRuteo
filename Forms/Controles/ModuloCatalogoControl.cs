@@ -24,13 +24,8 @@ public sealed class ModuloCatalogoControl : UserControl
     private DataGridView _gridRecorrido = null!;
     private ComboBox _cmbRecorrido = null!;
 
-    private TextBox _txtNuevaGuia = null!;
-    private NumericUpDown _numPeso = null!;
-    private NumericUpDown _numCp = null!;
-    private ComboBox _cmbServicio = null!;
-
     /// <summary>
-    /// Inicializa el módulo de catálogo e indexación.
+    /// Construye el módulo de catálogo (solo consulta; los paquetes se dan de alta desde recepción).
     /// </summary>
     public ModuloCatalogoControl(ServicioCatalogoIndexacion catalogo)
     {
@@ -45,60 +40,54 @@ public sealed class ModuloCatalogoControl : UserControl
     private void ConstruirInterfaz()
     {
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Padding = new Padding(14) };
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 170));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 150));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 130));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-        // 1. Búsqueda comparativa y alta directa
-        Panel cardBusqueda = TemaVisual.CrearTarjeta("Búsqueda comparativa (Hash O(1) vs ABB O(log n) vs Secuencial O(n))", out Panel cuerpoBusqueda);
+        // 1. Búsqueda comparativa: el contenido se expande y, si hace falta, la tarjeta tiene scroll
+        Panel cardBusqueda = TemaVisual.CrearTarjeta("Búsqueda comparativa por guía (Hash O(1) vs ABB O(log n) vs Secuencial O(n))", out Panel cuerpoBusqueda);
         cardBusqueda.Dock = DockStyle.Fill;
         cardBusqueda.Margin = new Padding(0, 0, 0, 10);
+        cuerpoBusqueda.AutoScroll = true;
 
-        var tblBusqueda = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 };
-        tblBusqueda.RowStyles.Add(new RowStyle(SizeType.Absolute, 84));
-        tblBusqueda.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
-        tblBusqueda.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
+        var tblBusqueda = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1, RowCount = 3 };
+        tblBusqueda.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        tblBusqueda.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        tblBusqueda.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-        var filaBusqueda = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = true, Padding = new Padding(0, 4, 0, 0) };
-        _txtBuscarGuia = new TextBox { Width = 180, Font = TemaVisual.FuenteNormal, Text = "GUIA-2026-0045", Margin = new Padding(0, 4, 8, 0) };
+        var filaBusqueda = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Padding = new Padding(0, 4, 0, 4) };
+        _txtBuscarGuia = new TextBox { Width = 200, Font = TemaVisual.FuenteNormal, Text = "GUIA-2026-0045", Margin = new Padding(0, 4, 8, 0) };
         Button btnComparar = TemaVisual.CrearBoton("Buscar y comparar", TemaVisual.CianPrimario);
         btnComparar.Click += (_, _) => EjecutarBusquedaComparativa();
-        Button btnEliminar = TemaVisual.CrearBoton("Eliminar guía", TemaVisual.Carmesi);
-        btnEliminar.Click += (_, _) => EliminarGuia();
-
-        _txtNuevaGuia = new TextBox { Width = 120, PlaceholderText = "Nueva guía...", Margin = new Padding(12, 4, 8, 0) };
-        _numPeso = new NumericUpDown { Width = 70, DecimalPlaces = 1, Minimum = 0.5M, Maximum = 500, Value = 10, Margin = new Padding(0, 4, 8, 0) };
-        _numCp = new NumericUpDown { Width = 75, Minimum = 10000, Maximum = 99999, Value = 76000, Margin = new Padding(0, 4, 8, 0) };
-        _cmbServicio = new ComboBox { Width = 95, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(0, 4, 8, 0) };
-        _cmbServicio.Items.Add(TipoServicio.Express);
-        _cmbServicio.Items.Add(TipoServicio.Estandar);
-        _cmbServicio.SelectedIndex = 0;
-        Button btnInsertar = TemaVisual.CrearBoton("+ Indexar", TemaVisual.Esmeralda);
-        btnInsertar.Click += (_, _) => IndexarNuevaGuia();
-
         filaBusqueda.Controls.Add(_txtBuscarGuia);
         filaBusqueda.Controls.Add(btnComparar);
-        filaBusqueda.Controls.Add(btnEliminar);
-        filaBusqueda.Controls.Add(new Label { Text = "Alta directa:", AutoSize = true, Margin = new Padding(12, 10, 0, 0) });
-        filaBusqueda.Controls.Add(_txtNuevaGuia);
-        filaBusqueda.Controls.Add(_numPeso);
-        filaBusqueda.Controls.Add(_numCp);
-        filaBusqueda.Controls.Add(_cmbServicio);
-        filaBusqueda.Controls.Add(btnInsertar);
 
-        _lblResultadoBusqueda = TemaVisual.CrearEtiquetaEstado(
-            "Ingrese una guía y presione 'Buscar y comparar' para medir ticks, milisegundos y comparaciones reales.",
-            TemaVisual.NavyOscuro,
-            new Font("Segoe UI", 9.5F, FontStyle.Bold));
-        _lblTiemposComparativa = TemaVisual.CrearEtiquetaEstado("Hash: - | ABB: - | Secuencial: -", TemaVisual.CianPrimario, TemaVisual.FuenteMono);
+        _lblResultadoBusqueda = new Label
+        {
+            Text = "Ingrese una guía y presione 'Buscar y comparar' para medir ticks, milisegundos y comparaciones reales.",
+            AutoSize = true,
+            MaximumSize = new Size(900, 0),
+            Font = new Font("Segoe UI", 9.5F, FontStyle.Bold),
+            ForeColor = TemaVisual.NavyOscuro,
+            Margin = new Padding(0, 2, 0, 2)
+        };
+        _lblTiemposComparativa = new Label
+        {
+            Text = "Hash: - | ABB: - | Secuencial: -",
+            AutoSize = true,
+            MaximumSize = new Size(900, 0),
+            Font = TemaVisual.FuenteMono,
+            ForeColor = TemaVisual.CianPrimario,
+            Margin = new Padding(0, 2, 0, 2)
+        };
 
         tblBusqueda.Controls.Add(filaBusqueda, 0, 0);
         tblBusqueda.Controls.Add(_lblResultadoBusqueda, 0, 1);
         tblBusqueda.Controls.Add(_lblTiemposComparativa, 0, 2);
         cuerpoBusqueda.Controls.Add(tblBusqueda);
 
-        // 2. Estadísticas de hash y ABB
-        var tblStats = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0, 0, 0, 10) };
+        // 2. Estadísticas de hash y ABB (con scroll si el texto crece)
+        var tblStats = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1 };
         tblStats.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 58));
         tblStats.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42));
         tblStats.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -106,12 +95,14 @@ public sealed class ModuloCatalogoControl : UserControl
         Panel cardHash = TemaVisual.CrearTarjeta("Estadísticas de dispersión (tabla hash con encadenamiento)", out Panel cuerpoHash);
         cardHash.Dock = DockStyle.Fill;
         cardHash.Margin = new Padding(0, 0, 10, 0);
-        _lblStatsHash = new Label { Dock = DockStyle.Fill, Font = TemaVisual.FuenteNormal, ForeColor = TemaVisual.TextoPrincipal };
+        cuerpoHash.AutoScroll = true;
+        _lblStatsHash = new Label { AutoSize = true, Font = TemaVisual.FuenteNormal, ForeColor = TemaVisual.TextoPrincipal, Location = new Point(0, 0) };
         cuerpoHash.Controls.Add(_lblStatsHash);
 
         Panel cardAbb = TemaVisual.CrearTarjeta("Estadísticas del árbol binario de búsqueda (ABB)", out Panel cuerpoAbb);
         cardAbb.Dock = DockStyle.Fill;
-        _lblStatsAbb = new Label { Dock = DockStyle.Fill, Font = TemaVisual.FuenteNormal, ForeColor = TemaVisual.TextoPrincipal };
+        cuerpoAbb.AutoScroll = true;
+        _lblStatsAbb = new Label { AutoSize = true, Font = TemaVisual.FuenteNormal, ForeColor = TemaVisual.TextoPrincipal, Location = new Point(0, 0) };
         cuerpoAbb.Controls.Add(_lblStatsAbb);
 
         tblStats.Controls.Add(cardHash, 0, 0);
@@ -201,52 +192,6 @@ public sealed class ModuloCatalogoControl : UserControl
         }
     }
 
-    private void IndexarNuevaGuia()
-    {
-        try
-        {
-            string guia = string.IsNullOrWhiteSpace(_txtNuevaGuia.Text)
-                ? $"GUIA-CAT-{Random.Shared.Next(100, 999)}"
-                : _txtNuevaGuia.Text;
-
-            var pkg = new Paquete(
-                guia,
-                (double)_numPeso.Value,
-                0.2,
-                (int)_numCp.Value,
-                (TipoServicio)(_cmbServicio.SelectedItem ?? TipoServicio.Express),
-                4,
-                "Indexado desde Módulo Catálogo",
-                "ALM-CDMX", "PR-01");
-
-            _catalogo.IndexarPaquete(pkg, lanzarSiDuplicado: true);
-            _txtNuevaGuia.Clear();
-            _txtBuscarGuia.Text = pkg.NumeroGuia;
-            RefrescarDatos();
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show(ex.Message, "Indexación", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-        }
-    }
-
-    private void EliminarGuia()
-    {
-        string guia = _txtBuscarGuia.Text;
-        if (_catalogo.EliminarPaquete(guia))
-        {
-            RefrescarDatos();
-            MessageBox.Show($"Guía '{guia}' eliminada del ABB, Tabla Hash y catálogo.", "Eliminación", MessageBoxButtons.OK, MessageBoxIcon.Information);
-        }
-        else
-        {
-            MessageBox.Show($"No se encontró la guía '{guia}' para eliminar.", "No Encontrada", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-        }
-    }
-
-    /// <summary>
-    /// Refresca catálogo, estadísticas de Hash/ABB y recorrido actual.
-    /// </summary>
     public void RefrescarDatos()
     {
         _gridCatalogo.Rows.Clear();

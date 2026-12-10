@@ -238,7 +238,8 @@ public sealed class ModuloRuteoControl : UserControl
         var tabMatriz = new TabPage("Matriz de adyacencia");
         _gridMatriz = new DataGridView { Dock = DockStyle.Fill };
         TemaVisual.EstilizarGrid(_gridMatriz);
-        _gridMatriz.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.AllCells;
+        // Ancho fijo por columna: la matriz no se comprime y los barras de desplazamiento muestran todos los vértices
+        _gridMatriz.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.None;
         tabMatriz.Controls.Add(_gridMatriz);
 
         pestanas.TabPages.Add(tabHoja);
@@ -672,8 +673,12 @@ public sealed class ModuloRuteoControl : UserControl
         _gridMatriz.Rows.Clear();
 
         _gridMatriz.Columns.Add("Nodo", "De \\ a");
+        _gridMatriz.Columns[0].Width = 110;
         for (int i = 0; i < encabezados.Length; i++)
+        {
             _gridMatriz.Columns.Add($"C{i}", encabezados[i]);
+            _gridMatriz.Columns[i + 1].Width = 96;
+        }
 
         for (int i = 0; i < encabezados.Length; i++)
         {

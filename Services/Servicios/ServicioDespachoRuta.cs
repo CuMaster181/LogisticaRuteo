@@ -50,8 +50,7 @@ public sealed class ServicioDespachoRuta
         if (string.IsNullOrWhiteSpace(almacenSeleccionadoId))
             throw new ArgumentException("Debe seleccionar el almacén de salida.", nameof(almacenSeleccionadoId));
 
-        Pedido pedido = _almacen.BuscarPendiente(pedidoId)
-            ?? throw new ElementoNoEncontradoException(pedidoId, $"El pedido '{pedidoId}' no está pendiente de despacho.");
+        Pedido pedido = _almacen.BuscarPendiente(pedidoId) ?? PedidoNoPendiente(pedidoId);
 
         // --- Regla 1: validación estricta del almacén de origen ---
         string almacenReal = pedido.NodoOrigenId;
@@ -217,6 +216,11 @@ public sealed class ServicioDespachoRuta
         if (enOrigen > 0)
             return;
 
+        // Un paquete de ese origen y destino que ya va en camión tiene prioridad sobre cualquier otro aviso
+        Pedido? yaEnCamion = BuscarEnCamionParaRuta(origen, destino);
+        if (yaEnCamion is not null)
+            throw new SeleccionRutaInvalidaException(MensajeYaEnCamion(yaEnCamion));
+
         if (otrosAlmacenes.Cantidad == 0)
             throw new SeleccionRutaInvalidaException(
                 $"No hay paquetes en {origen} con destino a {destino}. No se puede generar la ruta.");
@@ -277,6 +281,42 @@ public sealed class ServicioDespachoRuta
             }
         }
         return resultado.ObtenerCopiaArreglo();
+    }
+
+    /// <summary>
+    /// Mensaje para un paquete que ya va en un camión: evita volver a rutearlo o asignarlo por duplicado.
+    /// </summary>
+    private static string MensajeYaEnCamion(Pedido p) =>
+        $"El paquete {p.Paquete.NumeroGuia} ya va en entrega en el camión {p.VehiculoAsignadoId}.";
+
+    /// <summary>
+    /// Lanza el mensaje adecuado cuando un pedido no está pendiente: si ya va en camión, lo indica.
+    /// </summary>
+    private Pedido PedidoNoPendiente(string pedidoId)
+    {
+        Pedido? enCamion = _almacen.BuscarEnCamion(pedidoId);
+        if (enCamion is not null)
+            throw new LogisticaException(MensajeYaEnCamion(enCamion));
+        throw new ElementoNoEncontradoException(pedidoId, $"El pedido '{pedidoId}' no está pendiente de despacho.");
+    }
+
+    /// <summary>
+    /// Busca un paquete ya cargado en camión con el mismo origen y destino que la ruta solicitada.
+    /// </summary>
+    private Pedido? BuscarEnCamionParaRuta(string origen, string destino)
+    {
+        Pedido[] activos = _almacen.ObtenerPedidosActivos();
+        for (int i = 0; i < activos.Length; i++)
+        {
+            Pedido p = activos[i];
+            if (p.Estado == EstadoPedido.AsignadoAVehiculo
+                && string.Equals(p.NodoOrigenId, origen, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(p.NodoDestinoId, destino, StringComparison.OrdinalIgnoreCase))
+            {
+                return p;
+            }
+        }
+        return null;
     }
 
     /// <summary>

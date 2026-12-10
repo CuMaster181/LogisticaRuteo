@@ -1,7 +1,10 @@
 using System.Drawing;
+using System.IO;
+using System.Text;
 using System.Windows.Forms;
 using LogisticaRuteo.Forms.Controles;
 using LogisticaRuteo.Forms.Tema;
+using LogisticaRuteo.Domain.Entities;
 using LogisticaRuteo.Services.Servicios;
 
 namespace LogisticaRuteo.Forms;
@@ -155,19 +158,15 @@ public sealed class MainForm : Form
         navegacion.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         navegacion.Controls.Add(new Panel { Dock = DockStyle.Fill, BackColor = TemaVisual.NavyOscuro }, 0, NombresNavegacion.Length);
 
-        var lblPie = new Label
-        {
-            Text = "Motor 100% propietario\nSin colecciones nativas",
-            ForeColor = TemaVisual.TextoSecundario,
-            Font = TemaVisual.FuentePequena,
-            Dock = DockStyle.Fill,
-            Padding = new Padding(16, 0, 10, 0),
-            TextAlign = ContentAlignment.MiddleLeft
-        };
+        var btnJson = TemaVisual.CrearBoton("Guardar datos (JSON)", TemaVisual.CianPrimario);
+        btnJson.Dock = DockStyle.Fill;
+        btnJson.AutoSize = false;
+        btnJson.Margin = new Padding(12, 8, 12, 8);
+        btnJson.Click += (_, _) => GuardarJson();
 
         sidebar.Controls.Add(lblMarca, 0, 0);
         sidebar.Controls.Add(navegacion, 0, 1);
-        sidebar.Controls.Add(lblPie, 0, 2);
+        sidebar.Controls.Add(btnJson, 0, 2);
         raiz.Controls.Add(sidebar, 0, 0);
         raiz.SetRowSpan(sidebar, 2);
 
@@ -215,6 +214,34 @@ public sealed class MainForm : Form
         raiz.Controls.Add(_contenedorModulo, 1, 1);
 
         Controls.Add(raiz);
+    }
+
+    /// <summary>
+    /// Exporta pedidos, red logística, flota y resultados del benchmark a un archivo JSON.
+    /// </summary>
+    private void GuardarJson()
+    {
+        try
+        {
+            using var dialogo = new SaveFileDialog
+            {
+                Filter = "Archivo JSON (*.json)|*.json",
+                DefaultExt = "json",
+                AddExtension = true,
+                FileName = $"sistema_logistica_{DateTime.Now:yyyyMMdd_HHmm}.json"
+            };
+            if (dialogo.ShowDialog(this) != DialogResult.OK)
+                return;
+
+            _modBenchmark.ObtenerResultados(out ResultadoOrdenamientoBenchmark[] ordenamientos, out ResultadoBusquedaBenchmark[] busquedas);
+            object datos = ExportadorArchivos.ConstruirDatosSistema(_almacen, _ruteo, ordenamientos, busquedas);
+            File.WriteAllText(dialogo.FileName, ExportadorArchivos.SerializarJson(datos), new UTF8Encoding(false));
+            MessageBox.Show(this, $"Datos guardados en:\n{dialogo.FileName}", "Guardar JSON", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, $"No se pudo guardar el JSON: {ex.Message}", "Guardar JSON", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
     }
 
     private void MostrarModulo(int indice)

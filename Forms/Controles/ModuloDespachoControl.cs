@@ -221,11 +221,6 @@ public sealed class ModuloDespachoControl : UserControl
 
         _cmbVehiculos = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(0, 6, 8, 4) };
         _cmbVehiculos.SelectedIndexChanged += (_, _) => ActualizarDetalleVehiculo();
-        Button btnDirecto = TemaVisual.CrearBoton("Asignar siguiente (sin ruta)", TemaVisual.PizarraMedio);
-        btnDirecto.Dock = DockStyle.Fill;
-        btnDirecto.AutoSize = false;
-        btnDirecto.Margin = new Padding(0, 4, 0, 4);
-        btnDirecto.Click += (_, _) => AsignarSiguienteAVehiculo();
 
         _lblInfoPeso = new Label { Text = "Carga peso: 0 / 0 kg", Font = TemaVisual.FuentePequena, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
         _pbPesoVehiculo = new ProgressBar { Dock = DockStyle.Fill };
@@ -243,7 +238,7 @@ public sealed class ModuloDespachoControl : UserControl
         tbl.Controls.Add(_cmbAlmacenFlota, 0, 0);
         tbl.SetColumnSpan(_cmbAlmacenFlota, 2);
         tbl.Controls.Add(_cmbVehiculos, 0, 1);
-        tbl.Controls.Add(btnDirecto, 1, 1);
+        tbl.SetColumnSpan(_cmbVehiculos, 2);
         tbl.Controls.Add(_lblInfoPeso, 0, 2);
         tbl.SetColumnSpan(_lblInfoPeso, 2);
         tbl.Controls.Add(_pbPesoVehiculo, 0, 3);
@@ -430,28 +425,6 @@ public sealed class ModuloDespachoControl : UserControl
         {
             Pedido p = r.PedidosOmitidosCapacidad[i];
             _gridOmitidos.Rows.Add("Capacidad", p.Id, p.Paquete.NumeroGuia, p.NodoOrigenId, p.NodoDestinoId, p.Paquete.PesoKg.ToString("F2"));
-        }
-    }
-
-    private void AsignarSiguienteAVehiculo()
-    {
-        try
-        {
-            if (_cmbVehiculos.SelectedItem is not Vehiculo vehiculo)
-                throw new InvalidOperationException("Seleccione una unidad de la flota.");
-
-            Pedido asignado = _almacen.DespacharSiguienteAVehiculo(vehiculo.Id);
-            _notificarCambioGlobal();
-            MessageBox.Show(
-                this,
-                $"Guía {asignado.Paquete.NumeroGuia} ({asignado.Paquete.Servicio}) asignada al vehículo {vehiculo.Id} de {vehiculo.AlmacenId}, sin ruta consolidada.",
-                "Asignación directa",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Information);
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show(this, ex.Message, "No se pudo asignar", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
     }
 

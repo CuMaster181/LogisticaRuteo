@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Drawing.Imaging;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
@@ -36,6 +37,7 @@ public sealed class ModuloBenchmarkControl : UserControl
     private LienzoGraficaBenchmark _lienzoGrafica = null!;
     private ComboBox _cmbVistaGrafica = null!;
     private System.Windows.Forms.Timer _timer = null!;
+    private TabControl _pestanasGrafica = null!;
     private readonly Stopwatch _cronometro = new();
 
     private CancellationTokenSource? _cts;
@@ -113,6 +115,9 @@ public sealed class ModuloBenchmarkControl : UserControl
         filaBotones.Controls.Add(_btn10k);
         filaBotones.Controls.Add(_btn50k);
         filaBotones.Controls.Add(_btn100k);
+        Button btnExcel = TemaVisual.CrearBoton("Exportar a Excel (.xlsx)", TemaVisual.Esmeralda);
+        btnExcel.Click += (_, _) => ExportarExcel();
+        filaBotones.Controls.Add(btnExcel);
         filaBotones.Controls.Add(_lblCronometro);
 
         _pbProgreso = new ProgressBar { Dock = DockStyle.Fill, Minimum = 0, Maximum = 100 };
@@ -172,6 +177,7 @@ public sealed class ModuloBenchmarkControl : UserControl
         cardGrafica.Dock = DockStyle.Fill;
 
         var pestanas = new TabControl { Dock = DockStyle.Fill, Font = TemaVisual.FuenteNormal };
+        _pestanasGrafica = pestanas;
 
         var tabGrafica = new TabPage("Gráfica comparativa (empírica vs teórica)");
         var tblGrafica = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
@@ -391,6 +397,57 @@ public sealed class ModuloBenchmarkControl : UserControl
         ColorearFila(_gridEnCurso, _filaEnCurso, Color.FromArgb(241, 245, 249));
         _filaEnCurso = -1;
         _gridEnCurso = null;
+    }
+
+    /// <summary>
+    /// Devuelve copias de los resultados medidos hasta el momento (para exportación).
+    /// </summary>
+    public void ObtenerResultados(out ResultadoOrdenamientoBenchmark[] ordenamientos, out ResultadoBusquedaBenchmark[] busquedas)
+    {
+        ordenamientos = _acumOrdenamientos.ObtenerCopiaArreglo();
+        busquedas = _acumBusquedas.ObtenerCopiaArreglo();
+    }
+
+    /// <summary>
+    /// Exporta las tablas de resultados y la gráfica renderizada a un libro de Excel (.xlsx).
+    /// </summary>
+    private void ExportarExcel()
+    {
+        ObtenerResultados(out ResultadoOrdenamientoBenchmark[] ordenamientos, out ResultadoBusquedaBenchmark[] busquedas);
+        if (ordenamientos.Length == 0 && busquedas.Length == 0)
+        {
+            MessageBox.Show(this, "Primero ejecute el benchmark para tener resultados que exportar.", "Exportar a Excel", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        try
+        {
+            using var dialogo = new SaveFileDialog
+            {
+                Filter = "Libro de Excel (*.xlsx)|*.xlsx",
+                DefaultExt = "xlsx",
+                AddExtension = true,
+                FileName = $"benchmark_{DateTime.Now:yyyyMMdd_HHmm}.xlsx"
+            };
+            if (dialogo.ShowDialog(this) != DialogResult.OK)
+                return;
+
+            // La gráfica se dibuja en su pestaña: se muestra la primera y se captura el panel tal como se ve.
+            _pestanasGrafica.SelectedIndex = 0;
+            int ancho = Math.Max(640, _lienzoGrafica.Width);
+            int alto = Math.Max(400, _lienzoGrafica.Height);
+            using var imagen = new Bitmap(ancho, alto);
+            _lienzoGrafica.DrawToBitmap(imagen, new Rectangle(0, 0, ancho, alto));
+            using var memoria = new MemoryStream();
+            imagen.Save(memoria, ImageFormat.Png);
+
+            ExportadorArchivos.GuardarBenchmarkExcel(dialogo.FileName, ordenamientos, busquedas, memoria.ToArray(), ancho, alto);
+            _lblEstado.Text = $"Excel exportado: {dialogo.FileName}";
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, $"No se pudo exportar el Excel: {ex.Message}", "Exportar a Excel", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
     }
 
     private void RefrescarGrafica()

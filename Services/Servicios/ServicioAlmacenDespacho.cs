@@ -138,53 +138,26 @@ public sealed class ServicioAlmacenDespacho
     }
 
     /// <summary>
-    /// Asigna directamente al camión el pedido de mayor prioridad que esté físicamente en el almacén de ese camión,
-    /// sin planear ruta. Nunca toma pedidos de otro almacén. Si no cabe, el pedido permanece en cola.
+    /// Busca un pedido que ya salió en un camión (estado AsignadoAVehiculo), por ID o por número de guía.
     /// </summary>
-    public Pedido DespacharSiguienteAVehiculo(string vehiculoId)
+    public Pedido? BuscarEnCamion(string idOGuia)
     {
-        if (string.IsNullOrWhiteSpace(vehiculoId))
-            throw new ArgumentException("Debe seleccionar un vehículo válido.", nameof(vehiculoId));
+        if (string.IsNullOrWhiteSpace(idOGuia))
+            return null;
 
-        Vehiculo vehiculo = ObtenerVehiculo(vehiculoId)
-            ?? throw new ElementoNoEncontradoException(vehiculoId, $"No existe el vehículo '{vehiculoId}'.");
-
-        Pedido[] cola = _colaPrioridad.ObtenerVistaOrdenada();
-        Pedido? candidato = null;
-        for (int i = 0; i < cola.Length; i++)
+        string buscado = idOGuia.Trim();
+        Pedido[] activos = ObtenerPedidosActivos();
+        for (int i = 0; i < activos.Length; i++)
         {
-            if (string.Equals(cola[i].NodoOrigenId, vehiculo.AlmacenId, StringComparison.OrdinalIgnoreCase))
+            Pedido p = activos[i];
+            if (p.Estado == EstadoPedido.AsignadoAVehiculo
+                && (string.Equals(p.Id, buscado, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(p.Paquete.NumeroGuia, buscado, StringComparison.OrdinalIgnoreCase)))
             {
-                candidato = cola[i];
-                break;
+                return p;
             }
         }
-
-        if (candidato is null)
-            throw new EstructuraVaciaException(
-                nameof(ColaPrioridadHeap<Pedido>),
-                $"No hay pedidos pendientes en el almacén {vehiculo.AlmacenId} para el vehículo {vehiculo.Id}.");
-
-        Pedido prioritario = candidato;
-        vehiculo.AsignarPedido(prioritario);
-
-        _colaPrioridad.EliminarSi(p => string.Equals(p.Id, prioritario.Id, StringComparison.OrdinalIgnoreCase), out _);
-        EstadoPedido estadoAnterior = prioritario.Estado;
-        string? vehiculoAnterior = prioritario.VehiculoAsignadoId;
-
-        prioritario.Estado = EstadoPedido.AsignadoAVehiculo;
-        prioritario.VehiculoAsignadoId = vehiculo.Id;
-
-        ApilarTraza(
-            TipoOperacionTraza.AsignacionVehiculo,
-            prioritario,
-            estadoAnterior,
-            EstadoPedido.AsignadoAVehiculo,
-            vehiculoAnterior,
-            vehiculo.Id,
-            $"Guía {prioritario.Paquete.NumeroGuia} ({prioritario.Paquete.Servicio}, {prioritario.Paquete.PesoKg:F2} kg) asignada al vehículo {vehiculo.Id} de {vehiculo.AlmacenId}.");
-
-        return prioritario;
+        return null;
     }
 
     /// <summary>

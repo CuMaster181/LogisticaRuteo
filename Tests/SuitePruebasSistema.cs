@@ -574,14 +574,6 @@ public static class SuitePruebasSistema
             Afirmar.NoNulo(e.Almacen.BuscarPendiente("PED-1001"), "el paquete sigue pendiente");
         }));
 
-        casos.Agregar(new("V04", "Logística", "Asignación directa solo toma paquetes del almacén del camión", () =>
-        {
-            Escenario e = Escenario.Crear();
-            Pedido asignado = e.Almacen.DespacharSiguienteAVehiculo("VEH-GDL-01");
-            Afirmar.Igual("ALM-GDL", asignado.NodoOrigenId, "paquete del almacén del camión");
-            Afirmar.Igual("VEH-GDL-01", asignado.VehiculoAsignadoId, "vehículo asignado");
-        }));
-
         casos.Agregar(new("V05", "Logística", "Ruta bloqueada si no hay paquetes en el origen y se indica el almacén real", () =>
         {
             Escenario e = Escenario.Crear();
