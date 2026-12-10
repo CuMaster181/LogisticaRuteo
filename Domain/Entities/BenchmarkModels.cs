@@ -169,6 +169,16 @@ public sealed class ResultadoOrdenamientoBenchmark
     public double TiempoCpuMs { get; init; }
 
     /// <summary>
+    /// Duración exacta medida con Stopwatch en ticks (1 tick = 100 ns).
+    /// </summary>
+    public long TiempoTicks { get; init; }
+
+    /// <summary>
+    /// Memoria estimada del algoritmo: arreglo de trabajo más auxiliares de referencias, en bytes.
+    /// </summary>
+    public long MemoriaEstimadaBytes { get; init; }
+
+    /// <summary>
     /// Conteo aproximado o medido de comparaciones ejecutadas.
     /// </summary>
     public long Comparaciones { get; init; }
@@ -233,27 +243,84 @@ public sealed class ResultadoBusquedaBenchmark
     /// Promedio de comparaciones por consulta en Búsqueda Secuencial.
     /// </summary>
     public double PromedioComparacionesSecuencial { get; init; }
+    /// <summary>Ticks exactos de Stopwatch consumidos por las consultas con tabla hash.</summary>
+    public long TicksHash { get; init; }
+
+    /// <summary>Ticks exactos de Stopwatch consumidos por las consultas con ABB.</summary>
+    public long TicksAbb { get; init; }
+
+    /// <summary>Ticks exactos de Stopwatch consumidos por las consultas secuenciales.</summary>
+    public long TicksSecuencial { get; init; }
 }
 
 /// <summary>
 /// Información de progreso reportada de forma asíncrona a la interfaz WinForms.
 /// </summary>
-public sealed class ProgresoBenchmark
+/// <summary>
+/// Estados posibles de un paso del benchmark o de un caso de prueba (para actualizar la tabla fila por fila).
+/// </summary>
+public static class EstadoEjecucion
 {
-    /// <summary>
-    /// Porcentaje de avance (0 a 100).
-    /// </summary>
-    public int Porcentaje { get; init; }
-
-    /// <summary>
-    /// Descripción de la etapa actual en ejecución.
-    /// </summary>
-    public string Etapa { get; init; } = string.Empty;
+    public const string Pendiente = "Pendiente";
+    public const string Ejecutando = "Ejecutando...";
+    public const string Completado = "Completado";
+    public const string Aprobada = "APROBADA";
+    public const string Fallida = "FALLIDA";
+    public const string Error = "ERROR";
+    public const string Cancelado = "CANCELADO";
 }
 
 /// <summary>
-/// Resultado individual de una prueba unitaria o de integración ejecutada desde el módulo interno.
+/// Progreso en tiempo real del benchmark: cada paso reporta su inicio y su resultado exacto al terminar.
 /// </summary>
+public sealed class ProgresoBenchmark
+{
+    /// <summary>Porcentaje global de avance (0–100).</summary>
+    public int Porcentaje { get; init; }
+
+    /// <summary>Descripción legible de la etapa actual.</summary>
+    public string Etapa { get; init; } = string.Empty;
+
+    /// <summary>Estado del paso (<see cref="EstadoEjecucion"/>).</summary>
+    public string Estado { get; init; } = EstadoEjecucion.Ejecutando;
+
+    /// <summary>Tamaño del lote al que pertenece el paso.</summary>
+    public int TamanoLote { get; init; }
+
+    /// <summary>Nombre del algoritmo o estructura del paso.</summary>
+    public string Algoritmo { get; init; } = string.Empty;
+
+    /// <summary>Resultado de un paso de ordenamiento completado.</summary>
+    public ResultadoOrdenamientoBenchmark? Ordenamiento { get; init; }
+
+    /// <summary>Resultado de un paso de búsqueda completado.</summary>
+    public ResultadoBusquedaBenchmark? Busqueda { get; init; }
+
+    /// <summary>Vista previa de como máximo 100 registros ya ordenados.</summary>
+    public Paquete[]? VistaPrevia { get; init; }
+
+    /// <summary>Mensaje exacto de la excepción cuando el paso falla.</summary>
+    public string? MensajeError { get; init; }
+}
+
+/// <summary>
+/// Progreso en tiempo real de la suite de pruebas: informa el inicio y el resultado de cada caso.
+/// </summary>
+public sealed class ProgresoPrueba
+{
+    /// <summary>Posición del caso en la suite.</summary>
+    public int Indice { get; init; }
+
+    /// <summary>Identificador del caso (p. ej. L01).</summary>
+    public string Id { get; init; } = string.Empty;
+
+    /// <summary>Estado del caso (<see cref="EstadoEjecucion"/>).</summary>
+    public string Estado { get; init; } = EstadoEjecucion.Ejecutando;
+
+    /// <summary>Resultado del caso cuando ya terminó; nulo mientras se ejecuta.</summary>
+    public ResultadoPrueba? Resultado { get; init; }
+}
+
 public sealed class ResultadoPrueba
 {
     /// <summary>

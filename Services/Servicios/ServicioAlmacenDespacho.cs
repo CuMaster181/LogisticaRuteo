@@ -138,8 +138,8 @@ public sealed class ServicioAlmacenDespacho
     }
 
     /// <summary>
-    /// Toma el pedido de máxima prioridad de la cola y lo asigna directamente al vehículo (sin planear ruta).
-    /// Si excede capacidad, el pedido permanece en cola.
+    /// Asigna directamente al camión el pedido de mayor prioridad que esté físicamente en el almacén de ese camión,
+    /// sin planear ruta. Nunca toma pedidos de otro almacén. Si no cabe, el pedido permanece en cola.
     /// </summary>
     public Pedido DespacharSiguienteAVehiculo(string vehiculoId)
     {
@@ -149,14 +149,26 @@ public sealed class ServicioAlmacenDespacho
         Vehiculo vehiculo = ObtenerVehiculo(vehiculoId)
             ?? throw new ElementoNoEncontradoException(vehiculoId, $"No existe el vehículo '{vehiculoId}'.");
 
-        if (_colaPrioridad.EstaVacia)
-            throw new EstructuraVaciaException(nameof(ColaPrioridadHeap<Pedido>), "No hay pedidos pendientes en la cola de prioridad para despachar.");
+        Pedido[] cola = _colaPrioridad.ObtenerVistaOrdenada();
+        Pedido? candidato = null;
+        for (int i = 0; i < cola.Length; i++)
+        {
+            if (string.Equals(cola[i].NodoOrigenId, vehiculo.AlmacenId, StringComparison.OrdinalIgnoreCase))
+            {
+                candidato = cola[i];
+                break;
+            }
+        }
 
-        // Inspeccionamos la cima primero para no perder el pedido si el vehículo excede su capacidad
-        Pedido prioritario = _colaPrioridad.Cima();
+        if (candidato is null)
+            throw new EstructuraVaciaException(
+                nameof(ColaPrioridadHeap<Pedido>),
+                $"No hay pedidos pendientes en el almacén {vehiculo.AlmacenId} para el vehículo {vehiculo.Id}.");
+
+        Pedido prioritario = candidato;
         vehiculo.AsignarPedido(prioritario);
 
-        _colaPrioridad.Desencolar();
+        _colaPrioridad.EliminarSi(p => string.Equals(p.Id, prioritario.Id, StringComparison.OrdinalIgnoreCase), out _);
         EstadoPedido estadoAnterior = prioritario.Estado;
         string? vehiculoAnterior = prioritario.VehiculoAsignadoId;
 
@@ -170,7 +182,7 @@ public sealed class ServicioAlmacenDespacho
             EstadoPedido.AsignadoAVehiculo,
             vehiculoAnterior,
             vehiculo.Id,
-            $"Guía {prioritario.Paquete.NumeroGuia} ({prioritario.Paquete.Servicio}, {prioritario.Paquete.PesoKg:F2} kg) asignada al vehículo {vehiculo.Id}.");
+            $"Guía {prioritario.Paquete.NumeroGuia} ({prioritario.Paquete.Servicio}, {prioritario.Paquete.PesoKg:F2} kg) asignada al vehículo {vehiculo.Id} de {vehiculo.AlmacenId}.");
 
         return prioritario;
     }
@@ -326,6 +338,20 @@ public sealed class ServicioAlmacenDespacho
     /// Obtiene todos los clientes registrados.
     /// </summary>
     public Cliente[] ObtenerClientes() => _clientes.ObtenerCopiaArreglo();
+
+    /// <summary>
+    /// Obtiene solo las unidades que pertenecen a un almacén (cada almacén tiene su propia flota independiente).
+    /// </summary>
+    public Vehiculo[] ObtenerFlotaPorAlmacen(string almacenId)
+    {
+        var resultado = new ArregloDinamicoPropio<Vehiculo>(8);
+        for (int i = 0; i < _flota.Cantidad; i++)
+        {
+            if (string.Equals(_flota[i].AlmacenId, almacenId, StringComparison.OrdinalIgnoreCase))
+                resultado.Agregar(_flota[i]);
+        }
+        return resultado.ObtenerCopiaArreglo();
+    }
 
     /// <summary>
     /// Obtiene todas las unidades de la flota vehicular.

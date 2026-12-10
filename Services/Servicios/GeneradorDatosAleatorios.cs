@@ -80,16 +80,23 @@ public static class GeneradorDatosAleatorios
         for (int i = 0; i < aristas.Length; i++)
             ruteo.AgregarArista(aristas[i]);
 
-        // 2. Flota vehicular
-        Vehiculo[] flota =
-        [
-            new("VEH-01", "LF-402-A", "Sprinter Express 3.5T", 120.0, 4.5),
-            new("VEH-02", "LF-819-B", "Isuzu Elf 500", 350.0, 10.0),
-            new("VEH-03", "LF-210-C", "Van Eléctrica Urbana", 80.0, 3.2),
-            new("VEH-04", "LF-995-D", "Tractocamión Regional", 1500.0, 28.0)
-        ];
-        for (int i = 0; i < flota.Length; i++)
-            almacen.RegistrarVehiculo(flota[i]);
+        // 2. Flota vehicular: cada almacén tiene sus propios 4 camiones (objetos independientes)
+        string[] almacenes = ["ALM-CDMX", "ALM-GDL"];
+        string prefijo = "CDMX";
+        for (int a = 0; a < almacenes.Length; a++)
+        {
+            if (a == 1)
+                prefijo = "GDL";
+            Vehiculo[] flota =
+            [
+                new($"VEH-{prefijo}-01", $"{prefijo}-LF-402-A", "Sprinter Express 3.5T", 120.0, 4.5, almacenes[a]),
+                new($"VEH-{prefijo}-02", $"{prefijo}-LF-819-B", "Isuzu Elf 500", 350.0, 10.0, almacenes[a]),
+                new($"VEH-{prefijo}-03", $"{prefijo}-LF-210-C", "Van Eléctrica Urbana", 80.0, 3.2, almacenes[a]),
+                new($"VEH-{prefijo}-04", $"{prefijo}-LF-995-D", "Tractocamión Regional", 1500.0, 28.0, almacenes[a])
+            ];
+            for (int i = 0; i < flota.Length; i++)
+                almacen.RegistrarVehiculo(flota[i]);
+        }
 
         // 3. Clientes
         Cliente[] clientes =

@@ -16,6 +16,7 @@ public sealed class ModuloRuteoControl : UserControl
 {
     private readonly ServicioRuteoLogistico _ruteo;
     private readonly ServicioEdicionRed _edicion;
+    private readonly ServicioDespachoRuta _despachoRuta;
     private readonly Action _notificarCambioGlobal;
 
     private readonly ModoEdicionRed[] _modos =
@@ -44,6 +45,8 @@ public sealed class ModuloRuteoControl : UserControl
     private TextBox _txtHojaRuta = null!;
     private DataGridView _gridTraza = null!;
     private DataGridView _gridMatriz = null!;
+    private DataGridView _gridEntregas = null!;
+    private Button _btnCalcular = null!;
     private string? _origenArista;
     private int _contadorNodo = 1;
     private RadioButton? _radioInicial;
@@ -51,10 +54,15 @@ public sealed class ModuloRuteoControl : UserControl
     /// <summary>
     /// Inicializa el módulo de red y ruteo sobre los servicios compartidos.
     /// </summary>
-    public ModuloRuteoControl(ServicioRuteoLogistico ruteo, ServicioEdicionRed edicion, Action notificarCambioGlobal)
+    public ModuloRuteoControl(
+        ServicioRuteoLogistico ruteo,
+        ServicioEdicionRed edicion,
+        ServicioDespachoRuta despachoRuta,
+        Action notificarCambioGlobal)
     {
         _ruteo = ruteo;
         _edicion = edicion;
+        _despachoRuta = despachoRuta;
         _notificarCambioGlobal = notificarCambioGlobal;
 
         BackColor = TemaVisual.FondoContenido;
@@ -87,13 +95,15 @@ public sealed class ModuloRuteoControl : UserControl
         var flowCalc = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = true, Padding = new Padding(0, 4, 0, 0) };
         _cmbOrigen = new ComboBox { Width = 190, DropDownStyle = ComboBoxStyle.DropDownList };
         _cmbDestino = new ComboBox { Width = 190, DropDownStyle = ComboBoxStyle.DropDownList };
-        Button btnCalcular = TemaVisual.CrearBoton("Calcular ruta óptima", TemaVisual.CianPrimario);
-        btnCalcular.Click += (_, _) => CalcularRuta();
+        _btnCalcular = TemaVisual.CrearBoton("Calcular ruta óptima", TemaVisual.CianPrimario);
+        _btnCalcular.Click += (_, _) => CalcularRuta();
+        _cmbOrigen.SelectedIndexChanged += (_, _) => ValidarSeleccionActual();
+        _cmbDestino.SelectedIndexChanged += (_, _) => ValidarSeleccionActual();
         flowCalc.Controls.Add(new Label { Text = "Origen:", AutoSize = true, Margin = new Padding(0, 8, 4, 0) });
         flowCalc.Controls.Add(_cmbOrigen);
         flowCalc.Controls.Add(new Label { Text = "Destino:", AutoSize = true, Margin = new Padding(10, 8, 4, 0) });
         flowCalc.Controls.Add(_cmbDestino);
-        flowCalc.Controls.Add(btnCalcular);
+        flowCalc.Controls.Add(_btnCalcular);
         cuerpoCalc.Controls.Add(flowCalc);
 
         Panel cardLienzo = TemaVisual.CrearTarjeta("Topología de la red logística (lienzo interactivo)", out Panel cuerpoLienzo);
@@ -211,6 +221,20 @@ public sealed class ModuloRuteoControl : UserControl
         _gridTraza.Columns["Dist"]!.FillWeight = 70;
         tabTraza.Controls.Add(_gridTraza);
 
+        var tabEntregas = new TabPage("Paquetes a entregar por parada");
+        _gridEntregas = new DataGridView { Dock = DockStyle.Fill };
+        TemaVisual.EstilizarGrid(_gridEntregas);
+        _gridEntregas.Columns.Add("Parada", "Parada");
+        _gridEntregas.Columns.Add("Vertice", "Vértice");
+        _gridEntregas.Columns.Add("Nivel", "Nivel");
+        _gridEntregas.Columns.Add("Guia", "Guía");
+        _gridEntregas.Columns.Add("Pedido", "Pedido");
+        _gridEntregas.Columns.Add("Servicio", "Servicio");
+        _gridEntregas.Columns.Add("Peso", "Peso (kg)");
+        _gridEntregas.Columns.Add("Prioridad", "Prioridad");
+        _gridEntregas.Columns["Parada"]!.FillWeight = 50;
+        tabEntregas.Controls.Add(_gridEntregas);
+
         var tabMatriz = new TabPage("Matriz de adyacencia");
         _gridMatriz = new DataGridView { Dock = DockStyle.Fill };
         TemaVisual.EstilizarGrid(_gridMatriz);
@@ -219,6 +243,7 @@ public sealed class ModuloRuteoControl : UserControl
 
         pestanas.TabPages.Add(tabHoja);
         pestanas.TabPages.Add(tabTraza);
+        pestanas.TabPages.Add(tabEntregas);
         pestanas.TabPages.Add(tabMatriz);
 
         tblResultados.Controls.Add(_lblResumen, 0, 0);
@@ -502,10 +527,46 @@ public sealed class ModuloRuteoControl : UserControl
 
     // ================= Cálculo de ruta =================
 
+    /// <summary>
+    /// Verifica la combinación origen/destino seleccionada y bloquea el cálculo si no es válida.
+    /// Devuelve verdadero si la ruta puede calcularse.
+    /// </summary>
+    private bool ValidarSeleccionActual()
+    {
+        if (_cmbOrigen.SelectedItem is not NodoDistribucion origen || _cmbDestino.SelectedItem is not NodoDistribucion destino)
+        {
+            _btnCalcular.Enabled = false;
+            return false;
+        }
+
+        try
+        {
+            _despachoRuta.ValidarSeleccionRuta(origen.Id, destino.Id);
+            _btnCalcular.Enabled = true;
+            _lblResumen.ForeColor = TemaVisual.Esmeralda;
+            _lblResumen.Text = $"Selección válida: {origen.Id} tiene paquetes con destino a {destino.Id}.";
+            return true;
+        }
+        catch (LogisticaException ex)
+        {
+            _btnCalcular.Enabled = false;
+            _lblResumen.ForeColor = TemaVisual.Carmesi;
+            _lblResumen.Text = ex.Message;
+            _gridEntregas.Rows.Clear();
+            return false;
+        }
+    }
+
     private void CalcularRuta()
     {
         if (_cmbOrigen.SelectedItem is not NodoDistribucion origen || _cmbDestino.SelectedItem is not NodoDistribucion destino)
             return;
+
+        if (!ValidarSeleccionActual())
+        {
+            MessageBox.Show(this, _lblResumen.Text, "Ruta no permitida", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
 
         try
         {
@@ -528,10 +589,52 @@ public sealed class ModuloRuteoControl : UserControl
                     paso.NodosVisitadosResumen,
                     paso.DistanciasResumen);
             }
+
+            MostrarEntregasPorParada(ruta, origen.Id);
         }
         catch (Exception ex)
         {
             MessageBox.Show(this, ex.Message, "Error en el cálculo de ruta", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    private void MostrarEntregasPorParada(RutaEntrega ruta, string almacenId)
+    {
+        _gridEntregas.Rows.Clear();
+        Pedido[] paquetes = _despachoRuta.ObtenerPaquetesConsolidables(almacenId, ruta);
+        EntregaParada[] entregas = _despachoRuta.ObtenerEntregasPorParada(ruta, paquetes);
+        NodoDistribucion[] nodos = ruta.SecuenciaNodos;
+
+        for (int i = 0; i < nodos.Length; i++)
+        {
+            if (i == 0)
+            {
+                _gridEntregas.Rows.Add(
+                    $"0 · origen", nodos[0].Id, nodos[0].Tipo.Etiqueta(), "—", "Carga inicial", "—", "—",
+                    $"{paquetes.Length} paquete(s) subidos en {almacenId}");
+                continue;
+            }
+
+            int entregasParada = 0;
+            for (int k = 0; k < entregas.Length; k++)
+            {
+                EntregaParada e = entregas[k];
+                if (e.IndiceParada != i)
+                    continue;
+                entregasParada++;
+                _gridEntregas.Rows.Add(
+                    i,
+                    e.Nodo.Id,
+                    e.Nodo.Tipo.Etiqueta(),
+                    e.Pedido.Paquete.NumeroGuia,
+                    e.Pedido.Id,
+                    e.Pedido.Paquete.Servicio.ToString(),
+                    e.Pedido.Paquete.PesoKg.ToString("F2"),
+                    e.Pedido.Paquete.PrioridadCompuesta);
+            }
+
+            if (entregasParada == 0)
+                _gridEntregas.Rows.Add(i, nodos[i].Id, nodos[i].Tipo.Etiqueta(), "—", "Solo tránsito", "—", "—", "—");
         }
     }
 
@@ -559,6 +662,7 @@ public sealed class ModuloRuteoControl : UserControl
 
         ActualizarMatrizAdyacencia();
         _lienzo.Invalidate();
+        ValidarSeleccionActual();
     }
 
     private void ActualizarMatrizAdyacencia()

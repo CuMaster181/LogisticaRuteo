@@ -176,6 +176,18 @@ public sealed class RutaNoEncontradaException : LogisticaException
 }
 
 /// <summary>
+/// Se lanza cuando la combinación almacén origen / punto destino no permite generar una ruta
+/// (no hay paquetes pendientes con ese destino en el almacén seleccionado).
+/// </summary>
+public sealed class SeleccionRutaInvalidaException : LogisticaException
+{
+    /// <summary>
+    /// Crea la excepción con el mensaje de validación para la interfaz.
+    /// </summary>
+    public SeleccionRutaInvalidaException(string message) : base(message) { }
+}
+
+/// <summary>
 /// Se lanza al intentar eliminar un nodo de la red que aún tiene paquetes activos asociados
 /// (almacenados físicamente en él o con destino hacia él). Indica si se requiere un nodo de reemplazo.
 /// </summary>

@@ -19,6 +19,11 @@ public sealed class Vehiculo
     /// <summary>
     /// Placa de circulación.
     /// </summary>
+    /// <summary>
+    /// Almacén al que pertenece esta unidad. Cada almacén tiene sus propios vehículos independientes.
+    /// </summary>
+    public string AlmacenId { get; }
+
     public string Placa { get; set; }
 
     /// <summary>
@@ -73,16 +78,19 @@ public sealed class Vehiculo
     /// <summary>
     /// Inicializa un vehículo con capacidades máximas validadas.
     /// </summary>
-    public Vehiculo(string id, string placa, string modelo, double capacidadMaximaKg, double capacidadMaximaM3)
+    public Vehiculo(string id, string placa, string modelo, double capacidadMaximaKg, double capacidadMaximaM3, string almacenId)
     {
         if (string.IsNullOrWhiteSpace(id))
             throw new ArgumentException("El ID del vehículo es obligatorio.", nameof(id));
+        if (string.IsNullOrWhiteSpace(almacenId))
+            throw new ArgumentException("Todo vehículo debe pertenecer a un almacén.", nameof(almacenId));
         if (capacidadMaximaKg <= 0)
             throw new ArgumentOutOfRangeException(nameof(capacidadMaximaKg), "La capacidad en kg debe ser positiva.");
         if (capacidadMaximaM3 <= 0)
             throw new ArgumentOutOfRangeException(nameof(capacidadMaximaM3), "La capacidad en m³ debe ser positiva.");
 
         Id = id.Trim().ToUpperInvariant();
+        AlmacenId = almacenId.Trim().ToUpperInvariant();
         Placa = placa?.Trim() ?? "SIN-PLACA";
         Modelo = modelo?.Trim() ?? "Unidad estándar";
         CapacidadMaximaKg = capacidadMaximaKg;
@@ -172,5 +180,5 @@ public sealed class Vehiculo
     /// Descripción resumida del estado de carga del vehículo.
     /// </summary>
     public override string ToString() =>
-        $"{Id} ({Modelo}) [{CargaActualKg:F1}/{CapacidadMaximaKg:F1} kg | {VolumenActualM3:F2}/{CapacidadMaximaM3:F2} m³]";
+        $"{Id} · {AlmacenId} ({Modelo}) [{CargaActualKg:F1}/{CapacidadMaximaKg:F1} kg | {VolumenActualM3:F2}/{CapacidadMaximaM3:F2} m³]";
 }

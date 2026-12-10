@@ -1,6 +1,8 @@
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
+using LogisticaRuteo.DataStructures.Lineales;
 using LogisticaRuteo.DataStructures.Ordenamiento;
 using LogisticaRuteo.Domain.Entities;
 using LogisticaRuteo.Domain.Enums;
@@ -10,8 +12,9 @@ using LogisticaRuteo.Forms.Tema;
 namespace LogisticaRuteo.Forms.Controles;
 
 /// <summary>
-/// Módulo 5: Ordenamiento Masivo (QuickSort / MergeSort / InsertionSort) y Banco de Pruebas Empírico
-/// asíncrono para 10,000, 50,000 y 100,000 registros con gráficas GDI+ comparativas vs. complejidad teórica.
+/// Módulo 5: banco de pruebas empírico en tiempo real. Cada lote (10k, 50k, 100k) y cada algoritmo aparece
+/// como fila "Ejecutando..." y se actualiza con sus tiempos exactos al terminar. Incluye cronómetro en vivo,
+/// vista previa de 100 registros ordenados, gráfica progresiva y botón para detener de forma segura.
 /// </summary>
 public sealed class ModuloBenchmarkControl : UserControl
 {
@@ -20,27 +23,40 @@ public sealed class ModuloBenchmarkControl : UserControl
     private ComboBox _cmbCriterio = null!;
     private Button _btnEjecutarCompleto = null!;
     private Button _btnCancelar = null!;
+    private Button _btn10k = null!;
+    private Button _btn50k = null!;
+    private Button _btn100k = null!;
     private ProgressBar _pbProgreso = null!;
     private Label _lblEstado = null!;
+    private Label _lblCronometro = null!;
     private DataGridView _gridOrdenamiento = null!;
     private DataGridView _gridBusquedas = null!;
+    private DataGridView _gridVistaPrevia = null!;
+    private Label _lblVistaPrevia = null!;
     private LienzoGraficaBenchmark _lienzoGrafica = null!;
     private ComboBox _cmbVistaGrafica = null!;
+    private System.Windows.Forms.Timer _timer = null!;
+    private readonly Stopwatch _cronometro = new();
 
     private CancellationTokenSource? _cts;
-    private ResultadoOrdenamientoBenchmark[] _ultimosOrdenamientos = [];
-    private ResultadoBusquedaBenchmark[] _ultimasBusquedas = [];
+    private readonly ArregloDinamicoPropio<ResultadoOrdenamientoBenchmark> _acumOrdenamientos = new(12);
+    private readonly ArregloDinamicoPropio<ResultadoBusquedaBenchmark> _acumBusquedas = new(4);
+    private DataGridView? _gridEnCurso;
+    private int _filaEnCurso = -1;
 
     /// <summary>
-    /// Inicializa el módulo de ordenamiento masivo y banco de pruebas.
+    /// Construye el módulo de benchmark sobre el servicio de banco de pruebas.
     /// </summary>
     public ModuloBenchmarkControl(BenchmarkService benchmarkService)
     {
         _benchmarkService = benchmarkService;
+
         BackColor = TemaVisual.FondoContenido;
         Dock = DockStyle.Fill;
         ConstruirInterfaz();
-        TemaVisual.ConfigurarModulo(this, new Size(1120, 880));
+        _timer = new System.Windows.Forms.Timer { Interval = 100 };
+        _timer.Tick += (_, _) => ActualizarCronometro();
+        TemaVisual.ConfigurarModulo(this, new Size(1120, 900));
     }
 
     private void ConstruirInterfaz()
@@ -50,7 +66,7 @@ public sealed class ModuloBenchmarkControl : UserControl
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 270));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 420));
 
-        // 1. Panel de control asíncrono y lotes rápidos
+        // 1. Panel de control: ejecución completa, pruebas rápidas y cancelación
         Panel cardControl = TemaVisual.CrearTarjeta("Banco de pruebas empírico (10,000 | 50,000 | 100,000 registros aleatorios)", out Panel cuerpoControl);
         cardControl.Dock = DockStyle.Fill;
         cardControl.Margin = new Padding(0, 0, 0, 10);
@@ -70,28 +86,38 @@ public sealed class ModuloBenchmarkControl : UserControl
         _btnEjecutarCompleto = TemaVisual.CrearBoton("Ejecutar benchmark completo", TemaVisual.CianPrimario);
         _btnEjecutarCompleto.Click += async (_, _) => await EjecutarBenchmarkCompletoAsync();
 
-        _btnCancelar = TemaVisual.CrearBoton("Cancelar", TemaVisual.Carmesi);
+        _btnCancelar = TemaVisual.CrearBoton("Detener / Cancelar", TemaVisual.Carmesi);
         _btnCancelar.Enabled = false;
         _btnCancelar.Click += (_, _) => _cts?.Cancel();
 
-        Button btn10k = TemaVisual.CrearBoton("QuickSort 10k", TemaVisual.PizarraMedio);
-        btn10k.Click += async (_, _) => await EjecutarPruebaRapidaAsync(10_000);
-        Button btn50k = TemaVisual.CrearBoton("QuickSort 50k", TemaVisual.PizarraMedio);
-        btn50k.Click += async (_, _) => await EjecutarPruebaRapidaAsync(50_000);
-        Button btn100k = TemaVisual.CrearBoton("QuickSort 100k", TemaVisual.Esmeralda);
-        btn100k.Click += async (_, _) => await EjecutarPruebaRapidaAsync(100_000);
+        _btn10k = TemaVisual.CrearBoton("QuickSort 10k", TemaVisual.PizarraMedio);
+        _btn10k.Click += async (_, _) => await EjecutarPruebaRapidaAsync(10_000);
+        _btn50k = TemaVisual.CrearBoton("QuickSort 50k", TemaVisual.PizarraMedio);
+        _btn50k.Click += async (_, _) => await EjecutarPruebaRapidaAsync(50_000);
+        _btn100k = TemaVisual.CrearBoton("QuickSort 100k", TemaVisual.Esmeralda);
+        _btn100k.Click += async (_, _) => await EjecutarPruebaRapidaAsync(100_000);
+
+        _lblCronometro = new Label
+        {
+            Text = "Tiempo transcurrido: 00:00.0",
+            AutoSize = true,
+            Font = new Font("Consolas", 10F, FontStyle.Bold),
+            ForeColor = TemaVisual.CianPrimario,
+            Margin = new Padding(12, 12, 0, 0)
+        };
 
         filaBotones.Controls.Add(new Label { Text = "Criterio:", AutoSize = true, Margin = new Padding(0, 12, 4, 0) });
         filaBotones.Controls.Add(_cmbCriterio);
         filaBotones.Controls.Add(_btnEjecutarCompleto);
         filaBotones.Controls.Add(_btnCancelar);
-        filaBotones.Controls.Add(btn10k);
-        filaBotones.Controls.Add(btn50k);
-        filaBotones.Controls.Add(btn100k);
+        filaBotones.Controls.Add(_btn10k);
+        filaBotones.Controls.Add(_btn50k);
+        filaBotones.Controls.Add(_btn100k);
+        filaBotones.Controls.Add(_lblCronometro);
 
         _pbProgreso = new ProgressBar { Dock = DockStyle.Fill, Minimum = 0, Maximum = 100 };
         _lblEstado = TemaVisual.CrearEtiquetaEstado(
-            "Listo. Presione 'Ejecutar benchmark completo' para medir tiempos reales de CPU sin congelar la interfaz.",
+            "Listo. Presione 'Ejecutar benchmark completo' para medir tiempos reales sin congelar la interfaz.",
             TemaVisual.TextoSecundario,
             TemaVisual.FuenteNormal);
 
@@ -100,46 +126,54 @@ public sealed class ModuloBenchmarkControl : UserControl
         tblControl.Controls.Add(_lblEstado, 0, 2);
         cuerpoControl.Controls.Add(tblControl);
 
-        // 2. Tablas comparativas (ordenamiento y búsqueda)
+        // 2. Tablas en vivo: ordenamiento y búsqueda
         var splitTablas = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0, 0, 0, 10) };
-        splitTablas.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 55));
-        splitTablas.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 45));
+        splitTablas.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 58));
+        splitTablas.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42));
         splitTablas.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-        Panel cardOrd = TemaVisual.CrearTarjeta("Tiempos de ordenamiento (reloj vs CPU)", out Panel cuerpoOrd);
+        Panel cardOrd = TemaVisual.CrearTarjeta("Ordenamiento: tiempos reales por lote y algoritmo (en vivo)", out Panel cuerpoOrd);
         cardOrd.Dock = DockStyle.Fill;
         cardOrd.Margin = new Padding(0, 0, 10, 0);
         _gridOrdenamiento = new DataGridView { Dock = DockStyle.Fill };
         TemaVisual.EstilizarGrid(_gridOrdenamiento);
-        _gridOrdenamiento.Columns.Add("N", "Lote (N)");
+        _gridOrdenamiento.Columns.Add("Tamano", "Tamaño");
         _gridOrdenamiento.Columns.Add("Algoritmo", "Algoritmo");
-        _gridOrdenamiento.Columns.Add("Complejidad", "O teórica");
-        _gridOrdenamiento.Columns.Add("WallMs", "Reloj (ms)");
-        _gridOrdenamiento.Columns.Add("CpuMs", "CPU (ms)");
+        _gridOrdenamiento.Columns.Add("Criterio", "Criterio");
+        _gridOrdenamiento.Columns.Add("Reloj", "Reloj (ms)");
+        _gridOrdenamiento.Columns.Add("Cpu", "CPU (ms)");
+        _gridOrdenamiento.Columns.Add("Ticks", "Ticks");
+        _gridOrdenamiento.Columns.Add("Complejidad", "Complejidad teórica");
+        _gridOrdenamiento.Columns.Add("Memoria", "Memoria est.");
         _gridOrdenamiento.Columns.Add("Cmp", "Comparaciones");
-        _gridOrdenamiento.Columns["N"]!.FillWeight = 70;
+        _gridOrdenamiento.Columns.Add("Estado", "Estado");
+        _gridOrdenamiento.Columns["Tamano"]!.FillWeight = 60;
+        _gridOrdenamiento.Columns["Estado"]!.FillWeight = 80;
         cuerpoOrd.Controls.Add(_gridOrdenamiento);
 
-        Panel cardBusq = TemaVisual.CrearTarjeta("Comparativa de búsqueda (250 consultas por lote)", out Panel cuerpoBusq);
+        Panel cardBusq = TemaVisual.CrearTarjeta("Búsqueda: Hash vs ABB vs Secuencial (250 consultas)", out Panel cuerpoBusq);
         cardBusq.Dock = DockStyle.Fill;
         _gridBusquedas = new DataGridView { Dock = DockStyle.Fill };
         TemaVisual.EstilizarGrid(_gridBusquedas);
-        _gridBusquedas.Columns.Add("N", "Lote (N)");
+        _gridBusquedas.Columns.Add("Tamano", "Tamaño");
         _gridBusquedas.Columns.Add("Hash", "Hash (ms)");
         _gridBusquedas.Columns.Add("Abb", "ABB (ms)");
         _gridBusquedas.Columns.Add("Sec", "Secuencial (ms)");
-        _gridBusquedas.Columns.Add("CmpHash", "Cmp hash");
-        _gridBusquedas.Columns.Add("CmpAbb", "Cmp ABB");
-        _gridBusquedas.Columns.Add("CmpSec", "Cmp sec.");
+        _gridBusquedas.Columns.Add("Ticks", "Ticks H / A / S");
+        _gridBusquedas.Columns.Add("Cmp", "Cmp. prom. H / A / S");
+        _gridBusquedas.Columns.Add("Estado", "Estado");
         cuerpoBusq.Controls.Add(_gridBusquedas);
 
         splitTablas.Controls.Add(cardOrd, 0, 0);
         splitTablas.Controls.Add(cardBusq, 1, 0);
 
-        // 3. Gráfica comparativa GDI+ (curvas empíricas vs teóricas)
-        Panel cardGrafica = TemaVisual.CrearTarjeta("Gráfica comparativa de rendimiento (empírica vs complejidad teórica)", out Panel cuerpoGrafica);
+        // 3. Pestañas: gráfica comparativa y vista previa de registros ordenados
+        Panel cardGrafica = TemaVisual.CrearTarjeta("Resultados gráficos y evidencia de ordenamiento", out Panel cuerpoGrafica);
         cardGrafica.Dock = DockStyle.Fill;
 
+        var pestanas = new TabControl { Dock = DockStyle.Fill, Font = TemaVisual.FuenteNormal };
+
+        var tabGrafica = new TabPage("Gráfica comparativa (empírica vs teórica)");
         var tblGrafica = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
         tblGrafica.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
         tblGrafica.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -151,14 +185,36 @@ public sealed class ModuloBenchmarkControl : UserControl
         _cmbVistaGrafica.SelectedIndex = 0;
 
         _lienzoGrafica = new LienzoGraficaBenchmark { Dock = DockStyle.Fill };
-        _cmbVistaGrafica.SelectedIndexChanged += (_, _) =>
-        {
-            _lienzoGrafica.ActualizarDatos(_ultimosOrdenamientos, _ultimasBusquedas, _cmbVistaGrafica.SelectedIndex);
-        };
+        _cmbVistaGrafica.SelectedIndexChanged += (_, _) => RefrescarGrafica();
 
         tblGrafica.Controls.Add(_cmbVistaGrafica, 0, 0);
         tblGrafica.Controls.Add(_lienzoGrafica, 0, 1);
-        cuerpoGrafica.Controls.Add(tblGrafica);
+        tabGrafica.Controls.Add(tblGrafica);
+
+        var tabVista = new TabPage("Vista previa: primeros 100 registros ordenados");
+        var tblVista = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
+        tblVista.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
+        tblVista.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        _lblVistaPrevia = TemaVisual.CrearEtiquetaEstado(
+            "Se mostrará aquí la muestra tras completar QuickSort (solo 100 filas, nunca los lotes completos).",
+            TemaVisual.TextoSecundario, TemaVisual.FuentePequena);
+        _gridVistaPrevia = new DataGridView { Dock = DockStyle.Fill };
+        TemaVisual.EstilizarGrid(_gridVistaPrevia);
+        _gridVistaPrevia.Columns.Add("Pos", "#");
+        _gridVistaPrevia.Columns.Add("Guia", "Guía");
+        _gridVistaPrevia.Columns.Add("Servicio", "Servicio");
+        _gridVistaPrevia.Columns.Add("Peso", "Peso (kg)");
+        _gridVistaPrevia.Columns.Add("CP", "C.P.");
+        _gridVistaPrevia.Columns.Add("Urgencia", "Urgencia");
+        _gridVistaPrevia.Columns.Add("Clave", "Clave de orden");
+        _gridVistaPrevia.Columns["Pos"]!.FillWeight = 40;
+        tblVista.Controls.Add(_lblVistaPrevia, 0, 0);
+        tblVista.Controls.Add(_gridVistaPrevia, 0, 1);
+        tabVista.Controls.Add(tblVista);
+
+        pestanas.TabPages.Add(tabGrafica);
+        pestanas.TabPages.Add(tabVista);
+        cuerpoGrafica.Controls.Add(pestanas);
 
         layout.Controls.Add(cardControl, 0, 0);
         layout.Controls.Add(splitTablas, 0, 1);
@@ -170,46 +226,190 @@ public sealed class ModuloBenchmarkControl : UserControl
     {
         _cts?.Dispose();
         _cts = new CancellationTokenSource();
+        LimpiarResultados();
         ConfigurarEstadoEjecucion(true);
 
         var criterio = (CriterioOrdenamiento)(_cmbCriterio.SelectedItem ?? CriterioOrdenamiento.Peso);
-        var progreso = new Progress<ProgresoBenchmark>(p =>
-        {
-            _pbProgreso.Value = Math.Clamp(p.Porcentaje, 0, 100);
-            _lblEstado.Text = p.Etapa;
-        });
+        // Progress<T> se crea en el hilo de la interfaz: cada reporte se aplica aquí, fila por fila.
+        var progreso = new Progress<ProgresoBenchmark>(AplicarProgreso);
 
+        _cronometro.Restart();
+        _timer.Start();
         try
         {
-            var resultado = await _benchmarkService.EjecutarBateriaCompletaAsync(criterio, progreso, _cts.Token);
-            _ultimosOrdenamientos = resultado.Ordenamientos;
-            _ultimasBusquedas = resultado.Busquedas;
-
-            PoblarTablaOrdenamientos();
-            PoblarTablaBusquedas();
-            _lienzoGrafica.ActualizarDatos(_ultimosOrdenamientos, _ultimasBusquedas, _cmbVistaGrafica.SelectedIndex);
+            await _benchmarkService.EjecutarBateriaCompletaAsync(criterio, progreso, _cts.Token);
+            _lblEstado.Text = "Benchmark completado. Todas las filas muestran su resultado real.";
         }
         catch (OperationCanceledException)
         {
-            _lblEstado.Text = "Ejecución cancelada por el usuario.";
-            _pbProgreso.Value = 0;
+            MarcarFilaEnCurso(EstadoEjecucion.Cancelado);
+            _lblEstado.Text = "Ejecución cancelada por el usuario. Los pasos completados se conservan.";
         }
         catch (Exception ex)
         {
-            MessageBox.Show(ex.Message, "Error en Benchmark", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            _lblEstado.Text = $"El benchmark se interrumpió: {ex.Message}";
         }
         finally
         {
+            _cronometro.Stop();
+            _timer.Stop();
+            ActualizarCronometro();
             ConfigurarEstadoEjecucion(false);
         }
+    }
+
+    /// <summary>
+    /// Aplica un reporte del servicio: agrega la fila "Ejecutando..." al iniciar un paso y la completa al terminar.
+    /// </summary>
+    private void AplicarProgreso(ProgresoBenchmark p)
+    {
+        _pbProgreso.Value = Math.Clamp(p.Porcentaje, 0, 100);
+        _lblEstado.Text = p.Etapa;
+
+        bool esBusqueda = p.Algoritmo.StartsWith("Búsqueda", StringComparison.Ordinal);
+        bool esGeneracion = p.Algoritmo == "Generación de datos";
+
+        switch (p.Estado)
+        {
+            case EstadoEjecucion.Ejecutando:
+                if (esGeneracion)
+                    return;
+                if (esBusqueda)
+                {
+                    _gridEnCurso = _gridBusquedas;
+                    _filaEnCurso = _gridBusquedas.Rows.Add(
+                        p.TamanoLote.ToString("N0"), "—", "—", "—", "—", "—", EstadoEjecucion.Ejecutando);
+                }
+                else
+                {
+                    _gridEnCurso = _gridOrdenamiento;
+                    _filaEnCurso = _gridOrdenamiento.Rows.Add(
+                        p.TamanoLote.ToString("N0"), p.Algoritmo, CriterioActual(), "—", "—", "—", "—", "—", "—", EstadoEjecucion.Ejecutando);
+                }
+                ColorearFila(_gridEnCurso, _filaEnCurso, TemaVisual.AmbarSuave);
+                break;
+
+            case EstadoEjecucion.Completado:
+                if (p.Ordenamiento is { } o)
+                {
+                    _acumOrdenamientos.Agregar(o);
+                    CompletarFilaOrdenamiento(o);
+                    if (p.VistaPrevia is { } vista)
+                        MostrarVistaPrevia(vista, o);
+                    RefrescarGrafica();
+                }
+                else if (p.Busqueda is { } b)
+                {
+                    _acumBusquedas.Agregar(b);
+                    CompletarFilaBusqueda(b);
+                    RefrescarGrafica();
+                }
+                break;
+
+            case EstadoEjecucion.Error:
+                if (_filaEnCurso >= 0 && _gridEnCurso is not null)
+                {
+                    _gridEnCurso.Rows[_filaEnCurso].Cells[_gridEnCurso.Columns.Count - 1].Value = $"ERROR: {p.MensajeError}";
+                    ColorearFila(_gridEnCurso, _filaEnCurso, Color.FromArgb(254, 226, 226));
+                    _gridEnCurso.Rows[_filaEnCurso].Cells[_gridEnCurso.Columns.Count - 1].Style.ForeColor = TemaVisual.Carmesi;
+                }
+                _lblEstado.Text = $"Paso con error (se continúa con el siguiente): {p.MensajeError}";
+                _filaEnCurso = -1;
+                _gridEnCurso = null;
+                break;
+
+            case EstadoEjecucion.Cancelado:
+                MarcarFilaEnCurso(EstadoEjecucion.Cancelado);
+                break;
+        }
+    }
+
+    private void CompletarFilaOrdenamiento(ResultadoOrdenamientoBenchmark o)
+    {
+        if (_filaEnCurso < 0 || _gridEnCurso is null)
+            return;
+        DataGridViewRow fila = _gridOrdenamiento.Rows[_filaEnCurso];
+        fila.Cells["Tamano"].Value = o.TamanoLote.ToString("N0");
+        fila.Cells["Algoritmo"].Value = o.Algoritmo;
+        fila.Cells["Reloj"].Value = o.TiempoWallMs.ToString("F3");
+        fila.Cells["Cpu"].Value = o.TiempoCpuMs.ToString("F3");
+        fila.Cells["Ticks"].Value = o.TiempoTicks.ToString("N0");
+        fila.Cells["Complejidad"].Value = o.ComplejidadTeorica;
+        fila.Cells["Memoria"].Value = FormatearBytes(o.MemoriaEstimadaBytes);
+        fila.Cells["Cmp"].Value = o.Comparaciones.ToString("N0");
+        fila.Cells["Estado"].Value = o.VerificadoOrdenado ? "Completado (verificado)" : "Completado (NO verificado)";
+        ColorearFila(_gridOrdenamiento, _filaEnCurso, o.VerificadoOrdenado ? Color.FromArgb(220, 252, 231) : Color.FromArgb(254, 243, 199));
+        _filaEnCurso = -1;
+        _gridEnCurso = null;
+    }
+
+    private void CompletarFilaBusqueda(ResultadoBusquedaBenchmark b)
+    {
+        if (_filaEnCurso < 0)
+            return;
+        DataGridViewRow fila = _gridBusquedas.Rows[_filaEnCurso];
+        fila.Cells["Tamano"].Value = b.TamanoLote.ToString("N0");
+        fila.Cells["Hash"].Value = b.TiempoHashMs.ToString("F4");
+        fila.Cells["Abb"].Value = b.TiempoAbbMs.ToString("F4");
+        fila.Cells["Sec"].Value = b.TiempoSecuencialMs.ToString("F4");
+        fila.Cells["Ticks"].Value = $"{b.TicksHash:N0} / {b.TicksAbb:N0} / {b.TicksSecuencial:N0}";
+        fila.Cells["Cmp"].Value = $"{b.PromedioComparacionesHash:F2} / {b.PromedioComparacionesAbb:F2} / {b.PromedioComparacionesSecuencial:F2}";
+        fila.Cells["Estado"].Value = EstadoEjecucion.Completado;
+        ColorearFila(_gridBusquedas, _filaEnCurso, Color.FromArgb(220, 252, 231));
+        _filaEnCurso = -1;
+        _gridEnCurso = null;
+    }
+
+    private void MostrarVistaPrevia(Paquete[] vista, ResultadoOrdenamientoBenchmark o)
+    {
+        _gridVistaPrevia.Rows.Clear();
+        string criterio = CriterioActual();
+        _lblVistaPrevia.Text =
+            $"Primeros {vista.Length} registros ordenados por {criterio} con {o.Algoritmo} (N={o.TamanoLote:N0}). " +
+            "Muestra de solo lectura; el lote completo no se carga en la tabla.";
+
+        for (int i = 0; i < vista.Length; i++)
+        {
+            Paquete p = vista[i];
+            string clave = criterio switch
+            {
+                "CodigoPostal" => p.CodigoPostal.ToString("D5"),
+                "Urgencia" => p.NivelUrgencia.ToString(),
+                _ => p.PesoKg.ToString("F2")
+            };
+            _gridVistaPrevia.Rows.Add(i + 1, p.NumeroGuia, p.Servicio.ToString(), p.PesoKg.ToString("F2"),
+                p.CodigoPostal.ToString("D5"), p.NivelUrgencia, clave);
+        }
+    }
+
+    private void MarcarFilaEnCurso(string estado)
+    {
+        if (_filaEnCurso < 0 || _gridEnCurso is null)
+            return;
+        int ultima = _gridEnCurso.Columns.Count - 1;
+        _gridEnCurso.Rows[_filaEnCurso].Cells[ultima].Value = estado;
+        ColorearFila(_gridEnCurso, _filaEnCurso, Color.FromArgb(241, 245, 249));
+        _filaEnCurso = -1;
+        _gridEnCurso = null;
+    }
+
+    private void RefrescarGrafica()
+    {
+        _lienzoGrafica.ActualizarDatos(
+            _acumOrdenamientos.ObtenerCopiaArreglo(),
+            _acumBusquedas.ObtenerCopiaArreglo(),
+            _cmbVistaGrafica.SelectedIndex);
     }
 
     private async Task EjecutarPruebaRapidaAsync(int n)
     {
         ConfigurarEstadoEjecucion(true);
-        _pbProgreso.Value = 30;
-        _lblEstado.Text = $"Generando y ordenando {n:N0} paquetes con QuickSort propio...";
         var criterio = (CriterioOrdenamiento)(_cmbCriterio.SelectedItem ?? CriterioOrdenamiento.Peso);
+        _lblEstado.Text = $"Generando y ordenando {n:N0} paquetes con QuickSort propio...";
+        _pbProgreso.Value = 30;
+        int filaRapida = _gridOrdenamiento.Rows.Add(
+            n.ToString("N0"), "QuickSort (Mediana de 3)", criterio.ToString(), "…", "…", "…", "…", "…", "…", EstadoEjecucion.Ejecutando);
+        ColorearFila(_gridOrdenamiento, filaRapida, TemaVisual.AmbarSuave);
 
         try
         {
@@ -219,16 +419,27 @@ public sealed class ModuloBenchmarkControl : UserControl
                 return _benchmarkService.OrdenarLoteIndividual(lote, criterio, new QuickSortOrdenador<Paquete>());
             });
 
-            _gridOrdenamiento.Rows.Add(
-                res.TamanoLote.ToString("N0"),
-                res.Algoritmo,
-                res.ComplejidadTeorica,
-                res.TiempoWallMs.ToString("F3"),
-                res.TiempoCpuMs.ToString("F3"),
-                res.Comparaciones.ToString("N0"));
+            _acumOrdenamientos.Agregar(res);
+            DataGridViewRow fila = _gridOrdenamiento.Rows[filaRapida];
+            fila.Cells["Reloj"].Value = res.TiempoWallMs.ToString("F3");
+            fila.Cells["Cpu"].Value = res.TiempoCpuMs.ToString("F3");
+            fila.Cells["Ticks"].Value = res.TiempoTicks.ToString("N0");
+            fila.Cells["Complejidad"].Value = res.ComplejidadTeorica;
+            fila.Cells["Memoria"].Value = FormatearBytes(res.MemoriaEstimadaBytes);
+            fila.Cells["Cmp"].Value = res.Comparaciones.ToString("N0");
+            fila.Cells["Estado"].Value = res.VerificadoOrdenado ? "Completado (verificado)" : "Completado (NO verificado)";
+            ColorearFila(_gridOrdenamiento, filaRapida, Color.FromArgb(220, 252, 231));
 
             _pbProgreso.Value = 100;
             _lblEstado.Text = $"Lote de {n:N0} ordenado por {criterio} en {res.TiempoWallMs:F2} ms ({res.Comparaciones:N0} comparaciones). Verificado={res.VerificadoOrdenado}.";
+            RefrescarGrafica();
+        }
+        catch (Exception ex)
+        {
+            DataGridViewRow fila = _gridOrdenamiento.Rows[filaRapida];
+            fila.Cells["Estado"].Value = $"ERROR: {ex.Message}";
+            ColorearFila(_gridOrdenamiento, filaRapida, Color.FromArgb(254, 226, 226));
+            _lblEstado.Text = $"La prueba rápida falló: {ex.Message}";
         }
         finally
         {
@@ -236,47 +447,51 @@ public sealed class ModuloBenchmarkControl : UserControl
         }
     }
 
-    private void PoblarTablaOrdenamientos()
+    private void LimpiarResultados()
     {
         _gridOrdenamiento.Rows.Clear();
-        foreach (ResultadoOrdenamientoBenchmark r in _ultimosOrdenamientos)
-        {
-            _gridOrdenamiento.Rows.Add(
-                r.TamanoLote.ToString("N0"),
-                r.Algoritmo,
-                r.ComplejidadTeorica,
-                r.TiempoWallMs.ToString("F3"),
-                r.TiempoCpuMs.ToString("F3"),
-                r.Comparaciones.ToString("N0"));
-        }
-    }
-
-    private void PoblarTablaBusquedas()
-    {
         _gridBusquedas.Rows.Clear();
-        foreach (ResultadoBusquedaBenchmark b in _ultimasBusquedas)
-        {
-            _gridBusquedas.Rows.Add(
-                b.TamanoLote.ToString("N0"),
-                b.TiempoHashMs.ToString("F4"),
-                b.TiempoAbbMs.ToString("F4"),
-                b.TiempoSecuencialMs.ToString("F4"),
-                b.PromedioComparacionesHash.ToString("F2"),
-                b.PromedioComparacionesAbb.ToString("F2"),
-                b.PromedioComparacionesSecuencial.ToString("F1"));
-        }
+        _gridVistaPrevia.Rows.Clear();
+        _lblVistaPrevia.Text = "Se mostrará aquí la muestra tras completar QuickSort (solo 100 filas, nunca los lotes completos).";
+        _acumOrdenamientos.Limpiar();
+        _acumBusquedas.Limpiar();
+        _filaEnCurso = -1;
+        _gridEnCurso = null;
+        _pbProgreso.Value = 0;
+        RefrescarGrafica();
     }
 
     private void ConfigurarEstadoEjecucion(bool ejecutando)
     {
         _btnEjecutarCompleto.Enabled = !ejecutando;
+        _btn10k.Enabled = !ejecutando;
+        _btn50k.Enabled = !ejecutando;
+        _btn100k.Enabled = !ejecutando;
         _cmbCriterio.Enabled = !ejecutando;
         _btnCancelar.Enabled = ejecutando;
     }
 
-    /// <summary>
-    /// Lienzo GDI+ con doble búfer para trazar curvas empíricas y teóricas de rendimiento.
-    /// </summary>
+    private void ActualizarCronometro()
+    {
+        TimeSpan t = _cronometro.Elapsed;
+        _lblCronometro.Text = $"Tiempo transcurrido: {(int)t.TotalMinutes:00}:{t.Seconds:00}.{t.Milliseconds / 100}";
+    }
+
+    private string CriterioActual() => (_cmbCriterio.SelectedItem ?? CriterioOrdenamiento.Peso).ToString() ?? string.Empty;
+
+    private static void ColorearFila(DataGridView grid, int fila, Color color)
+    {
+        if (fila >= 0 && fila < grid.Rows.Count)
+            grid.Rows[fila].DefaultCellStyle.BackColor = color;
+    }
+
+    private static string FormatearBytes(long bytes)
+    {
+        if (bytes >= 1024L * 1024)
+            return $"{bytes / (1024.0 * 1024.0):F2} MB";
+        return $"{bytes / 1024.0:F1} KB";
+    }
+
     private sealed class LienzoGraficaBenchmark : Panel
     {
         private ResultadoOrdenamientoBenchmark[] _ord = [];

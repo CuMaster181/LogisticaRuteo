@@ -56,18 +56,22 @@ public sealed class CasoPrueba
 public static class SuitePruebasSistema
 {
     /// <summary>
-    /// Ejecuta todos los casos y devuelve el resultado de cada uno (aprobado / fallido, tiempo y mensaje).
+    /// Ejecuta todos los casos de forma real (cada uno con <see cref="System.Diagnostics.Stopwatch"/>).
+    /// Informa al iniciar cada caso ("Ejecutando...") y al terminar (APROBADA / FALLIDA con tiempo y mensaje).
+    /// Un caso que falla o lanza una excepción no detiene la suite.
     /// </summary>
-    /// <param name="alProgresar">Callback opcional (índice actual, total, nombre del caso).</param>
-    public static ResultadoPrueba[] EjecutarTodas(Action<int, int, string>? alProgresar = null)
+    /// <param name="progreso">Canal de progreso en tiempo real para la interfaz (puede ser nulo).</param>
+    /// <param name="ct">Token de cancelación; se revisa entre casos.</param>
+    public static ResultadoPrueba[] EjecutarTodas(IProgress<ProgresoPrueba>? progreso = null, CancellationToken ct = default)
     {
         CasoPrueba[] casos = ObtenerCasos();
         var resultados = new ArregloDinamicoPropio<ResultadoPrueba>(casos.Length);
 
         for (int i = 0; i < casos.Length; i++)
         {
+            ct.ThrowIfCancellationRequested();
             CasoPrueba caso = casos[i];
-            alProgresar?.Invoke(i, casos.Length, caso.Nombre);
+            progreso?.Report(new ProgresoPrueba { Indice = i, Id = caso.Id, Estado = EstadoEjecucion.Ejecutando });
 
             var sw = Stopwatch.StartNew();
             bool aprobada;
@@ -81,22 +85,32 @@ public static class SuitePruebasSistema
             catch (Exception ex)
             {
                 aprobada = false;
-                mensaje = ex is AfirmacionFallidaException ? ex.Message : $"Excepción inesperada: {ex.GetType().Name} - {ex.Message}";
+                mensaje = ex is AfirmacionFallidaException
+                    ? ex.Message
+                    : $"Excepción inesperada: {ex.GetType().FullName}: {ex.Message}";
             }
             sw.Stop();
 
-            resultados.Agregar(new ResultadoPrueba
+            ResultadoPrueba resultado = new ResultadoPrueba
             {
                 Id = caso.Id,
                 Categoria = caso.Categoria,
                 Nombre = caso.Nombre,
                 Aprobada = aprobada,
-                TiempoMs = Math.Round(sw.Elapsed.TotalMilliseconds, 2),
+                TiempoMs = Math.Round(sw.Elapsed.TotalMilliseconds, 3),
                 Mensaje = mensaje
+            };
+            resultados.Agregar(resultado);
+
+            progreso?.Report(new ProgresoPrueba
+            {
+                Indice = i,
+                Id = caso.Id,
+                Estado = aprobada ? EstadoEjecucion.Aprobada : EstadoEjecucion.Fallida,
+                Resultado = resultado
             });
         }
 
-        alProgresar?.Invoke(casos.Length, casos.Length, "Finalizado");
         return resultados.ObtenerCopiaArreglo();
     }
 
@@ -392,7 +406,7 @@ public static class SuitePruebasSistema
         {
             Escenario e = Escenario.Crear();
             AlmacenOrigenInvalidoException ex = Afirmar.Lanza<AlmacenOrigenInvalidoException>(
-                () => e.Despacho.DespacharConRuta("PED-1001", "ALM-GDL", "VEH-04", redirigirAlAlmacenCorrecto: false),
+                () => e.Despacho.DespacharConRuta("PED-1001", "ALM-GDL", "VEH-CDMX-04", redirigirAlAlmacenCorrecto: false),
                 "despacho desde almacén incorrecto");
             Afirmar.Igual("ALM-GDL", ex.AlmacenSeleccionadoId, "almacén seleccionado reportado");
             Afirmar.Igual("ALM-CDMX", ex.AlmacenRealId, "almacén real reportado");
@@ -402,7 +416,7 @@ public static class SuitePruebasSistema
         casos.Agregar(new("R03", "Logística", "Un despacho desde almacén incorrecto se redirige al almacén real", () =>
         {
             Escenario e = Escenario.Crear();
-            ResultadoDespachoConsolidado r = e.Despacho.DespacharConRuta("PED-1001", "ALM-GDL", "VEH-04");
+            ResultadoDespachoConsolidado r = e.Despacho.DespacharConRuta("PED-1001", "ALM-GDL", "VEH-CDMX-04");
             Afirmar.Verdadero(r.AlmacenRedirigido, "marca de redirección");
             Afirmar.Igual("ALM-CDMX", r.AlmacenRealId, "almacén real");
             Afirmar.Igual("ALM-CDMX", r.Ruta.SecuenciaNodos[0].Id, "Dijkstra inicia en el almacén real");
@@ -413,7 +427,7 @@ public static class SuitePruebasSistema
         {
             Escenario e = Escenario.Crear();
             int pendientesAntes = e.Almacen.ObtenerPendientes().Length;
-            ResultadoDespachoConsolidado r = e.Despacho.DespacharConRuta("PED-1001", "ALM-CDMX", "VEH-04");
+            ResultadoDespachoConsolidado r = e.Despacho.DespacharConRuta("PED-1001", "ALM-CDMX", "VEH-CDMX-04");
 
             Afirmar.Igual("ALM-CDMX", r.Ruta.SecuenciaNodos[0].Id, "origen de Dijkstra");
             Afirmar.Igual("PR-01", r.Ruta.SecuenciaNodos[^1].Id, "destino de Dijkstra");
@@ -444,7 +458,7 @@ public static class SuitePruebasSistema
         casos.Agregar(new("R05", "Logística", "Consolidación respeta capacidad y reporta omitidos por peso", () =>
         {
             Escenario e = Escenario.Crear();
-            e.Almacen.RegistrarVehiculo(new Vehiculo("VEH-MINI", "MINI-01", "Moto cargo", 15.0, 1.0));
+            e.Almacen.RegistrarVehiculo(new Vehiculo("VEH-MINI", "MINI-01", "Moto cargo", 15.0, 1.0, "ALM-CDMX"));
             ResultadoDespachoConsolidado r = e.Despacho.DespacharConRuta("PED-1001", "ALM-CDMX", "VEH-MINI");
             Afirmar.Igual(1, r.PedidosCargados.Length, "solo el principal cabe (12.5 kg de 15 kg)");
             Afirmar.Verdadero(ContienePedido(r.PedidosOmitidosCapacidad, "PED-1006"), "PED-1006 (14 kg) excede la capacidad restante");
@@ -456,12 +470,12 @@ public static class SuitePruebasSistema
         {
             Escenario e = Escenario.Crear();
             int pendientesAntes = e.Almacen.ObtenerPendientes().Length;
-            ResultadoDespachoConsolidado r = e.Despacho.DespacharConRuta("PED-1001", "ALM-CDMX", "VEH-04");
+            ResultadoDespachoConsolidado r = e.Despacho.DespacharConRuta("PED-1001", "ALM-CDMX", "VEH-CDMX-04");
             int cargados = r.PedidosCargados.Length;
             for (int i = 0; i < cargados; i++)
                 e.Almacen.RevertirUltimaOperacion();
             Afirmar.Igual(pendientesAntes, e.Almacen.ObtenerPendientes().Length, "pendientes restaurados");
-            Afirmar.Igual(0, e.Almacen.ObtenerVehiculo("VEH-04")!.CantidadPedidos, "vehículo vacío tras rollback");
+            Afirmar.Igual(0, e.Almacen.ObtenerVehiculo("VEH-CDMX-04")!.CantidadPedidos, "vehículo vacío tras rollback");
             Afirmar.Igual(EstadoPedido.EnColaDespacho, e.Almacen.BuscarPendiente("PED-1001")!.Estado, "estado restaurado");
         }));
 
@@ -470,7 +484,7 @@ public static class SuitePruebasSistema
             Escenario e = Escenario.Crear();
             var paquete = new Paquete("GUIA-AISL", 3.0, 0.05, 76000, TipoServicio.Express, 5, "Aislado", "ALM-CDMX", "PR-AISL");
             e.Almacen.RegistrarPedidoEnRecepcion(new Pedido("PED-9001", "CLI-001", "Azteca", paquete, "ALM-CDMX", "PR-AISL"));
-            Afirmar.Lanza<RutaNoEncontradaException>(() => e.Despacho.DespacharConRuta("PED-9001", "ALM-CDMX", "VEH-04"), "sin ruta");
+            Afirmar.Lanza<RutaNoEncontradaException>(() => e.Despacho.DespacharConRuta("PED-9001", "ALM-CDMX", "VEH-CDMX-04"), "sin ruta");
             Afirmar.NoNulo(e.Almacen.BuscarPendiente("PED-9001"), "sigue pendiente");
         }));
 
@@ -525,6 +539,87 @@ public static class SuitePruebasSistema
             RutaEntrega despues = e.Ruteo.CalcularRutaOptima("ALM-CDMX", "PR-01");
             Afirmar.Verdadero(despues.ExisteRuta, "sigue existiendo otra ruta");
             Afirmar.Verdadero(despues.DistanciaTotalKm > antes.DistanciaTotalKm, "la ruta alterna es más larga");
+        }));
+
+        // ===== Flota por almacén y validación de rutas (Módulos 2 y 4) =====
+        casos.Agregar(new("V01", "Logística", "Cada almacén tiene su propia flota independiente", () =>
+        {
+            Escenario e = Escenario.Crear();
+            Vehiculo[] cdmx = e.Almacen.ObtenerFlotaPorAlmacen("ALM-CDMX");
+            Vehiculo[] gdl = e.Almacen.ObtenerFlotaPorAlmacen("ALM-GDL");
+            Afirmar.Igual(4, cdmx.Length, "4 camiones en CDMX");
+            Afirmar.Igual(4, gdl.Length, "4 camiones en GDL");
+            Afirmar.Verdadero(cdmx[0] != gdl[0], "objetos distintos");
+            for (int i = 0; i < gdl.Length; i++)
+                Afirmar.Igual(0.0, gdl[i].CargaActualKg, $"GDL sin carga inicial #{i}");
+        }));
+
+        casos.Agregar(new("V02", "Logística", "Cargar en un camión de CDMX no altera el peso de los camiones de GDL", () =>
+        {
+            Escenario e = Escenario.Crear();
+            e.Despacho.DespacharConRuta("PED-1001", "ALM-CDMX", "VEH-CDMX-04");
+            Vehiculo cargado = Afirmar.NoNulo(e.Almacen.ObtenerVehiculo("VEH-CDMX-04"), "camión CDMX");
+            Afirmar.Verdadero(cargado.CargaActualKg > 0, "camión CDMX cargado");
+            Vehiculo[] gdl = e.Almacen.ObtenerFlotaPorAlmacen("ALM-GDL");
+            for (int i = 0; i < gdl.Length; i++)
+                Afirmar.Igual(0.0, gdl[i].CargaActualKg, $"camión GDL {gdl[i].Id} sin cambios");
+        }));
+
+        casos.Agregar(new("V03", "Logística", "Un camión de otro almacén no puede despachar el paquete", () =>
+        {
+            Escenario e = Escenario.Crear();
+            Afirmar.Lanza<LogisticaException>(
+                () => e.Despacho.DespacharConRuta("PED-1001", "ALM-CDMX", "VEH-GDL-04"),
+                "camión de GDL para paquete de CDMX");
+            Afirmar.NoNulo(e.Almacen.BuscarPendiente("PED-1001"), "el paquete sigue pendiente");
+        }));
+
+        casos.Agregar(new("V04", "Logística", "Asignación directa solo toma paquetes del almacén del camión", () =>
+        {
+            Escenario e = Escenario.Crear();
+            Pedido asignado = e.Almacen.DespacharSiguienteAVehiculo("VEH-GDL-01");
+            Afirmar.Igual("ALM-GDL", asignado.NodoOrigenId, "paquete del almacén del camión");
+            Afirmar.Igual("VEH-GDL-01", asignado.VehiculoAsignadoId, "vehículo asignado");
+        }));
+
+        casos.Agregar(new("V05", "Logística", "Ruta bloqueada si no hay paquetes en el origen y se indica el almacén real", () =>
+        {
+            Escenario e = Escenario.Crear();
+            SeleccionRutaInvalidaException ex = Afirmar.Lanza<SeleccionRutaInvalidaException>(
+                () => e.Despacho.ValidarSeleccionRuta("ALM-GDL", "PR-02"), "GDL sin paquetes para PR-02");
+            Afirmar.Contiene(ex.Message, "ALM-CDMX", "mensaje indica el almacén real");
+        }));
+
+        casos.Agregar(new("V06", "Logística", "Ruta bloqueada si el destino no tiene ningún paquete pendiente", () =>
+        {
+            Escenario e = Escenario.Crear();
+            SeleccionRutaInvalidaException ex = Afirmar.Lanza<SeleccionRutaInvalidaException>(
+                () => e.Despacho.ValidarSeleccionRuta("ALM-CDMX", "PR-AISL"), "destino sin paquetes");
+            Afirmar.Contiene(ex.Message, "No hay paquetes en ALM-CDMX con destino a PR-AISL", "mensaje de validación");
+        }));
+
+        casos.Agregar(new("V07", "Logística", "Ruta permitida cuando el origen sí tiene paquetes para el destino", () =>
+        {
+            Escenario e = Escenario.Crear();
+            e.Despacho.ValidarSeleccionRuta("ALM-CDMX", "PR-01");
+            e.Despacho.ValidarSeleccionRuta("ALM-GDL", "PR-01");
+        }));
+
+        casos.Agregar(new("V08", "Logística", "Desglose por parada: cada paquete consolidado se entrega en su vértice", () =>
+        {
+            Escenario e = Escenario.Crear();
+            RutaEntrega ruta = e.Ruteo.CalcularRutaOptima("ALM-CDMX", "PR-01");
+            Pedido[] paquetes = e.Despacho.ObtenerPaquetesConsolidables("ALM-CDMX", ruta);
+            Afirmar.Verdadero(ContienePedido(paquetes, "PED-1001"), "incluye PED-1001");
+            Afirmar.Verdadero(ContienePedido(paquetes, "PED-1006"), "incluye PED-1006");
+            Afirmar.Falso(ContienePedido(paquetes, "PED-1003"), "excluye PED-1003 (GDL)");
+            EntregaParada[] entregas = e.Despacho.ObtenerEntregasPorParada(ruta, paquetes);
+            Afirmar.Igual(paquetes.Length, entregas.Length, "una entrega por paquete");
+            for (int i = 0; i < entregas.Length; i++)
+            {
+                Afirmar.Igual(entregas[i].Pedido.NodoDestinoId, entregas[i].Nodo.Id, $"entrega #{i} en su vértice");
+                Afirmar.Verdadero(entregas[i].IndiceParada >= 1, $"entrega #{i} en una parada posterior al origen");
+            }
         }));
 
         return casos.ObtenerCopiaArreglo();

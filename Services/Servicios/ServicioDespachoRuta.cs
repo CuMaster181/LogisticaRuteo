@@ -73,6 +73,9 @@ public sealed class ServicioDespachoRuta
             ?? throw new ElementoNoEncontradoException(vehiculoId, $"No existe el vehículo '{vehiculoId}'.");
         if (!vehiculo.Disponible)
             throw new LogisticaException($"El vehículo {vehiculo.Id} no está disponible para despacho.");
+        if (!string.Equals(vehiculo.AlmacenId, almacenReal, StringComparison.OrdinalIgnoreCase))
+            throw new LogisticaException(
+                $"El vehículo {vehiculo.Id} pertenece a {vehiculo.AlmacenId}. El paquete sale desde {almacenReal}: seleccione una unidad de ese almacén.");
 
         // --- Regla 2: Dijkstra desde el almacén real ---
         string destinoId = pedido.NodoDestinoId;
@@ -161,6 +164,119 @@ public sealed class ServicioDespachoRuta
             CargaTotalKg = vehiculo.CargaActualKg,
             CargaTotalM3 = vehiculo.VolumenActualM3
         };
+    }
+
+    /// <summary>
+    /// Valida una combinación almacén origen / punto destino antes de calcular Dijkstra.
+    /// Solo es válida si existe al menos un pendiente con ese destino guardado en ese almacén.
+    /// </summary>
+    /// <exception cref="SeleccionRutaInvalidaException">Con un mensaje listo para mostrar al usuario.</exception>
+    public void ValidarSeleccionRuta(string origenId, string destinoId)
+    {
+        if (string.IsNullOrWhiteSpace(origenId) || string.IsNullOrWhiteSpace(destinoId))
+            throw new SeleccionRutaInvalidaException("Seleccione el almacén de origen y el punto de destino.");
+
+        string origen = origenId.Trim().ToUpperInvariant();
+        string destino = destinoId.Trim().ToUpperInvariant();
+
+        NodoDistribucion nodoOrigen = _ruteo.ObtenerNodo(origen)
+            ?? throw new SeleccionRutaInvalidaException($"El origen '{origen}' no existe en la red.");
+        if (nodoOrigen.Tipo != TipoNodo.Almacen)
+            throw new SeleccionRutaInvalidaException($"'{origen}' no es un almacén; solo un almacén puede originar una ruta.");
+        if (_ruteo.ObtenerNodo(destino) is null)
+            throw new SeleccionRutaInvalidaException($"El destino '{destino}' no existe en la red.");
+
+        Pedido[] pendientes = _almacen.ObtenerPendientes();
+        int enOrigen = 0;
+        var otrosAlmacenes = new ArregloDinamicoPropio<string>(4);
+        for (int i = 0; i < pendientes.Length; i++)
+        {
+            Pedido p = pendientes[i];
+            if (!string.Equals(p.NodoDestinoId, destino, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            if (string.Equals(p.NodoOrigenId, origen, StringComparison.OrdinalIgnoreCase))
+            {
+                enOrigen++;
+                continue;
+            }
+
+            bool registrado = false;
+            for (int j = 0; j < otrosAlmacenes.Cantidad; j++)
+            {
+                if (string.Equals(otrosAlmacenes[j], p.NodoOrigenId, StringComparison.OrdinalIgnoreCase))
+                {
+                    registrado = true;
+                    break;
+                }
+            }
+            if (!registrado)
+                otrosAlmacenes.Agregar(p.NodoOrigenId);
+        }
+
+        if (enOrigen > 0)
+            return;
+
+        if (otrosAlmacenes.Cantidad == 0)
+            throw new SeleccionRutaInvalidaException(
+                $"No hay paquetes en {origen} con destino a {destino}. No se puede generar la ruta.");
+
+        string lista = string.Join(", ", otrosAlmacenes.ObtenerCopiaArreglo());
+        throw new SeleccionRutaInvalidaException(
+            $"Los paquetes con destino a {destino} no están en {origen}; se encuentran en {lista}. " +
+            "Seleccione ese almacén para generar la ruta.");
+    }
+
+    /// <summary>
+    /// Pendientes que un camión que sale de <paramref name="almacenId"/> cargaría sobre la ruta dada:
+    /// mismo almacén de origen y destino en cualquier parada de la ruta.
+    /// </summary>
+    public Pedido[] ObtenerPaquetesConsolidables(string almacenId, RutaEntrega ruta)
+    {
+        var resultado = new ArregloDinamicoPropio<Pedido>(8);
+        if (!ruta.ExisteRuta)
+            return resultado.ObtenerCopiaArreglo();
+
+        NodoDistribucion[] nodos = ruta.SecuenciaNodos;
+        Pedido[] pendientes = _almacen.ObtenerPendientes();
+        for (int i = 0; i < pendientes.Length; i++)
+        {
+            Pedido p = pendientes[i];
+            if (string.Equals(p.NodoOrigenId, almacenId, StringComparison.OrdinalIgnoreCase)
+                && EsParadaDeRuta(p.NodoDestinoId, nodos))
+            {
+                resultado.Agregar(p);
+            }
+        }
+        return resultado.ObtenerCopiaArreglo();
+    }
+
+    /// <summary>
+    /// Desglosa qué paquetes se descargan en cada parada de la ruta, en el orden del recorrido.
+    /// </summary>
+    public EntregaParada[] ObtenerEntregasPorParada(RutaEntrega ruta, Pedido[] paquetes)
+    {
+        var resultado = new ArregloDinamicoPropio<EntregaParada>(8);
+        if (!ruta.ExisteRuta)
+            return resultado.ObtenerCopiaArreglo();
+
+        NodoDistribucion[] nodos = ruta.SecuenciaNodos;
+        for (int i = 1; i < nodos.Length; i++)
+        {
+            for (int j = 0; j < paquetes.Length; j++)
+            {
+                if (string.Equals(paquetes[j].NodoDestinoId, nodos[i].Id, StringComparison.OrdinalIgnoreCase))
+                {
+                    resultado.Agregar(new EntregaParada
+                    {
+                        IndiceParada = i,
+                        Nodo = nodos[i],
+                        Pedido = paquetes[j]
+                    });
+                }
+            }
+        }
+        return resultado.ObtenerCopiaArreglo();
     }
 
     /// <summary>

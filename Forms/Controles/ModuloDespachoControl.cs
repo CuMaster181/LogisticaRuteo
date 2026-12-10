@@ -9,8 +9,8 @@ using LogisticaRuteo.Services.Servicios;
 namespace LogisticaRuteo.Forms.Controles;
 
 /// <summary>
-/// Módulo 2: cola de prioridad en vivo, despacho consolidado en ruta (validación de almacén, Dijkstra y carga
-/// por ruta), asignación directa a flota y pila de auditoría con rollback.
+/// Módulo 2: cola de prioridad en vivo, despacho consolidado en ruta por almacén, flota independiente
+/// por almacén, entregas por parada y pila de auditoría con rollback.
 /// </summary>
 public sealed class ModuloDespachoControl : UserControl
 {
@@ -26,8 +26,10 @@ public sealed class ModuloDespachoControl : UserControl
     private ComboBox _cmbVehiculoRuta = null!;
     private TextBox _txtHojaRuta = null!;
     private DataGridView _gridCargaRuta = null!;
+    private DataGridView _gridEntregasRuta = null!;
     private DataGridView _gridOmitidos = null!;
 
+    private ComboBox _cmbAlmacenFlota = null!;
     private ComboBox _cmbVehiculos = null!;
     private Label _lblInfoPeso = null!;
     private ProgressBar _pbPesoVehiculo = null!;
@@ -39,7 +41,7 @@ public sealed class ModuloDespachoControl : UserControl
     private Label _lblPilaEstado = null!;
 
     /// <summary>
-    /// Inicializa el módulo de despacho, ruta consolidada y auditoría.
+    /// Inicializa el módulo de despacho, ruta consolidada, flota por almacén y auditoría.
     /// </summary>
     public ModuloDespachoControl(
         ServicioAlmacenDespacho almacen,
@@ -121,6 +123,7 @@ public sealed class ModuloDespachoControl : UserControl
 
         var controles = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = true, Padding = new Padding(0, 4, 0, 0) };
         _cmbAlmacenSalida = new ComboBox { Width = 190, DropDownStyle = ComboBoxStyle.DropDownList };
+        _cmbAlmacenSalida.SelectedIndexChanged += (_, _) => RellenarVehiculosRuta();
         _cmbVehiculoRuta = new ComboBox { Width = 190, DropDownStyle = ComboBoxStyle.DropDownList };
         Button btnRuta = TemaVisual.CrearBoton("Despachar con ruta", TemaVisual.CianPrimario);
         btnRuta.Click += (_, _) => DespacharConRuta();
@@ -148,6 +151,20 @@ public sealed class ModuloDespachoControl : UserControl
         };
         tabHoja.Controls.Add(_txtHojaRuta);
 
+        var tabEntregas = new TabPage("Entregas por parada");
+        _gridEntregasRuta = new DataGridView { Dock = DockStyle.Fill };
+        TemaVisual.EstilizarGrid(_gridEntregasRuta);
+        _gridEntregasRuta.Columns.Add("Parada", "Parada");
+        _gridEntregasRuta.Columns.Add("Vertice", "Vértice");
+        _gridEntregasRuta.Columns.Add("Nivel", "Nivel");
+        _gridEntregasRuta.Columns.Add("Guia", "Guía");
+        _gridEntregasRuta.Columns.Add("Pedido", "Pedido");
+        _gridEntregasRuta.Columns.Add("Servicio", "Servicio");
+        _gridEntregasRuta.Columns.Add("Peso", "Peso (kg)");
+        _gridEntregasRuta.Columns.Add("Prioridad", "Prioridad");
+        _gridEntregasRuta.Columns["Parada"]!.FillWeight = 50;
+        tabEntregas.Controls.Add(_gridEntregasRuta);
+
         var tabCarga = new TabPage("Carga del camión");
         _gridCargaRuta = new DataGridView { Dock = DockStyle.Fill };
         TemaVisual.EstilizarGrid(_gridCargaRuta);
@@ -171,6 +188,7 @@ public sealed class ModuloDespachoControl : UserControl
         tabOmitidos.Controls.Add(_gridOmitidos);
 
         pestanas.TabPages.Add(tabHoja);
+        pestanas.TabPages.Add(tabEntregas);
         pestanas.TabPages.Add(tabCarga);
         pestanas.TabPages.Add(tabOmitidos);
 
@@ -183,19 +201,23 @@ public sealed class ModuloDespachoControl : UserControl
 
     private Panel ConstruirTarjetaFlota()
     {
-        Panel card = TemaVisual.CrearTarjeta("Asignación directa de carga a flota vehicular", out Panel cuerpo);
+        Panel card = TemaVisual.CrearTarjeta("Flota independiente por almacén y carga de cada camión", out Panel cuerpo);
         card.Dock = DockStyle.Fill;
         card.Margin = new Padding(0, 0, 0, 10);
 
-        var tbl = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 6 };
+        var tbl = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 7 };
         tbl.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 62));
         tbl.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 38));
+        tbl.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
         tbl.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
         tbl.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
         tbl.RowStyles.Add(new RowStyle(SizeType.Absolute, 18));
         tbl.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
         tbl.RowStyles.Add(new RowStyle(SizeType.Absolute, 18));
         tbl.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+        _cmbAlmacenFlota = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(0, 6, 0, 4) };
+        _cmbAlmacenFlota.SelectedIndexChanged += (_, _) => RellenarVehiculosFlota();
 
         _cmbVehiculos = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(0, 6, 8, 4) };
         _cmbVehiculos.SelectedIndexChanged += (_, _) => ActualizarDetalleVehiculo();
@@ -218,17 +240,19 @@ public sealed class ModuloDespachoControl : UserControl
         _gridCargaVehiculo.Columns.Add("Peso", "Peso (kg)");
         _gridCargaVehiculo.Columns.Add("Destino", "Destino");
 
-        tbl.Controls.Add(_cmbVehiculos, 0, 0);
-        tbl.Controls.Add(btnDirecto, 1, 0);
-        tbl.Controls.Add(_lblInfoPeso, 0, 1);
+        tbl.Controls.Add(_cmbAlmacenFlota, 0, 0);
+        tbl.SetColumnSpan(_cmbAlmacenFlota, 2);
+        tbl.Controls.Add(_cmbVehiculos, 0, 1);
+        tbl.Controls.Add(btnDirecto, 1, 1);
+        tbl.Controls.Add(_lblInfoPeso, 0, 2);
         tbl.SetColumnSpan(_lblInfoPeso, 2);
-        tbl.Controls.Add(_pbPesoVehiculo, 0, 2);
+        tbl.Controls.Add(_pbPesoVehiculo, 0, 3);
         tbl.SetColumnSpan(_pbPesoVehiculo, 2);
-        tbl.Controls.Add(_lblInfoVolumen, 0, 3);
+        tbl.Controls.Add(_lblInfoVolumen, 0, 4);
         tbl.SetColumnSpan(_lblInfoVolumen, 2);
-        tbl.Controls.Add(_pbVolumenVehiculo, 0, 4);
+        tbl.Controls.Add(_pbVolumenVehiculo, 0, 5);
         tbl.SetColumnSpan(_pbVolumenVehiculo, 2);
-        tbl.Controls.Add(_gridCargaVehiculo, 0, 5);
+        tbl.Controls.Add(_gridCargaVehiculo, 0, 6);
         tbl.SetColumnSpan(_gridCargaVehiculo, 2);
 
         cuerpo.Controls.Add(tbl);
@@ -311,31 +335,37 @@ public sealed class ModuloDespachoControl : UserControl
                 throw new InvalidOperationException("No hay pedidos pendientes en la cola de prioridad.");
             if (_cmbAlmacenSalida.SelectedItem is not NodoDistribucion almacenSeleccionado)
                 throw new InvalidOperationException("Seleccione el almacén de salida.");
-            if (_cmbVehiculoRuta.SelectedItem is not Vehiculo vehiculo)
-                throw new InvalidOperationException("Seleccione una unidad de la flota.");
 
-            ResultadoDespachoConsolidado r = _despachoRuta.DespacharConRuta(
-                pedidoId,
-                almacenSeleccionado.Id,
-                vehiculo.Id,
-                redirigirAlAlmacenCorrecto: true);
+            Pedido pedido = _almacen.BuscarPendiente(pedidoId)
+                ?? throw new InvalidOperationException("El pedido seleccionado ya no está pendiente.");
 
-            if (r.AlmacenRedirigido)
+            // El paquete solo puede salir de su almacén real: si no coincide, se redirige y se avisa.
+            if (!string.Equals(almacenSeleccionado.Id, pedido.NodoOrigenId, StringComparison.OrdinalIgnoreCase))
             {
+                SeleccionarPorId(_cmbAlmacenSalida, pedido.NodoOrigenId);
                 MessageBox.Show(
                     this,
-                    $"El paquete {r.PedidoPrincipal.Paquete.NumeroGuia} NO reside en {almacenSeleccionado.Id}.\n" +
-                    $"Está en {r.AlmacenRealId}: el despacho se redirigió y Dijkstra inició desde {r.AlmacenRealId}.",
+                    $"El paquete {pedido.Paquete.NumeroGuia} NO reside en {almacenSeleccionado.Id}.\n" +
+                    $"Está en {pedido.NodoOrigenId}: el despacho se redirigió a ese almacén y se cargó su flota.",
                     "Almacén corregido automáticamente",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Warning);
             }
 
+            if (_cmbVehiculoRuta.SelectedItem is not Vehiculo vehiculo)
+                throw new InvalidOperationException("Seleccione una unidad de la flota de ese almacén.");
+
+            ResultadoDespachoConsolidado r = _despachoRuta.DespacharConRuta(
+                pedidoId,
+                pedido.NodoOrigenId,
+                vehiculo.Id,
+                redirigirAlAlmacenCorrecto: true);
+
             MostrarResultadoConsolidado(r);
             _notificarCambioGlobal();
             MessageBox.Show(
                 this,
-                $"Camión {vehiculo.Id} cargado con {r.PedidosCargados.Length} paquete(s) desde {r.AlmacenRealId}.\n" +
+                $"Camión {vehiculo.Id} de {r.AlmacenRealId} cargado con {r.PedidosCargados.Length} paquete(s).\n" +
                 $"Omitidos por otro almacén: {r.PedidosOmitidosOtroAlmacen.Length} · por capacidad: {r.PedidosOmitidosCapacidad.Length}.",
                 "Despacho consolidado",
                 MessageBoxButtons.OK,
@@ -355,6 +385,33 @@ public sealed class ModuloDespachoControl : UserControl
     {
         _txtHojaRuta.Text = r.HojaDeRutaConsolidada;
         _txtHojaRuta.SelectionStart = 0;
+
+        _gridEntregasRuta.Rows.Clear();
+        EntregaParada[] entregas = _despachoRuta.ObtenerEntregasPorParada(r.Ruta, r.PedidosCargados);
+        NodoDistribucion[] nodos = r.Ruta.SecuenciaNodos;
+        for (int i = 0; i < nodos.Length; i++)
+        {
+            if (i == 0)
+            {
+                _gridEntregasRuta.Rows.Add("0 · origen", nodos[0].Id, nodos[0].Tipo.Etiqueta(), "—", "Carga inicial", "—", "—",
+                    $"{r.PedidosCargados.Length} paquete(s) en {r.AlmacenRealId}");
+                continue;
+            }
+
+            int entregasParada = 0;
+            for (int k = 0; k < entregas.Length; k++)
+            {
+                EntregaParada e = entregas[k];
+                if (e.IndiceParada != i)
+                    continue;
+                entregasParada++;
+                _gridEntregasRuta.Rows.Add(
+                    i, e.Nodo.Id, e.Nodo.Tipo.Etiqueta(), e.Pedido.Paquete.NumeroGuia, e.Pedido.Id,
+                    e.Pedido.Paquete.Servicio.ToString(), e.Pedido.Paquete.PesoKg.ToString("F2"), e.Pedido.Paquete.PrioridadCompuesta);
+            }
+            if (entregasParada == 0)
+                _gridEntregasRuta.Rows.Add(i, nodos[i].Id, nodos[i].Tipo.Etiqueta(), "—", "Solo tránsito", "—", "—", "—");
+        }
 
         _gridCargaRuta.Rows.Clear();
         for (int i = 0; i < r.PedidosCargados.Length; i++)
@@ -387,7 +444,7 @@ public sealed class ModuloDespachoControl : UserControl
             _notificarCambioGlobal();
             MessageBox.Show(
                 this,
-                $"Guía {asignado.Paquete.NumeroGuia} ({asignado.Paquete.Servicio}) asignada al vehículo {vehiculo.Id} sin ruta consolidada.",
+                $"Guía {asignado.Paquete.NumeroGuia} ({asignado.Paquete.Servicio}) asignada al vehículo {vehiculo.Id} de {vehiculo.AlmacenId}, sin ruta consolidada.",
                 "Asignación directa",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Information);
@@ -418,7 +475,7 @@ public sealed class ModuloDespachoControl : UserControl
     }
 
     /// <summary>
-    /// Refresca la cola, el selector de almacenes, la flota, la ruta seleccionada y la pila LIFO.
+    /// Refresca la cola, los almacenes, las flotas por almacén, la ruta seleccionada y la pila LIFO.
     /// </summary>
     public void RefrescarDatos()
     {
@@ -447,30 +504,25 @@ public sealed class ModuloDespachoControl : UserControl
         if (_gridCola.Rows.Count > 0 && _gridCola.CurrentRow is null)
             _gridCola.CurrentCell = _gridCola.Rows[0].Cells[0];
 
-        string? almacenPrevio = (_cmbAlmacenSalida.SelectedItem as NodoDistribucion)?.Id;
+        // Almacenes: se usan para la ruta y para la flota (cada almacén muestra solo sus camiones)
+        string? almacenRutaPrevio = (_cmbAlmacenSalida.SelectedItem as NodoDistribucion)?.Id;
+        string? almacenFlotaPrevio = (_cmbAlmacenFlota.SelectedItem as NodoDistribucion)?.Id;
         _cmbAlmacenSalida.Items.Clear();
+        _cmbAlmacenFlota.Items.Clear();
         foreach (NodoDistribucion n in _ruteo.Grafo.ObtenerNodos())
         {
-            if (n.Tipo == TipoNodo.Almacen)
-                _cmbAlmacenSalida.Items.Add(n);
+            if (n.Tipo != TipoNodo.Almacen)
+                continue;
+            _cmbAlmacenSalida.Items.Add(n);
+            _cmbAlmacenFlota.Items.Add(n);
         }
         if (_cmbAlmacenSalida.Items.Count > 0)
-            _cmbAlmacenSalida.SelectedIndex = Math.Max(0, IndiceDeNodo(_cmbAlmacenSalida, almacenPrevio));
+            _cmbAlmacenSalida.SelectedIndex = Math.Max(0, IndiceDeNodo(_cmbAlmacenSalida, almacenRutaPrevio));
+        if (_cmbAlmacenFlota.Items.Count > 0)
+            _cmbAlmacenFlota.SelectedIndex = Math.Max(0, IndiceDeNodo(_cmbAlmacenFlota, almacenFlotaPrevio));
 
-        string? vehRutaPrevio = (_cmbVehiculoRuta.SelectedItem as Vehiculo)?.Id;
-        string? vehPrevio = (_cmbVehiculos.SelectedItem as Vehiculo)?.Id;
-        _cmbVehiculoRuta.Items.Clear();
-        _cmbVehiculos.Items.Clear();
-        foreach (Vehiculo v in _almacen.ObtenerFlota())
-        {
-            _cmbVehiculoRuta.Items.Add(v);
-            _cmbVehiculos.Items.Add(v);
-        }
-        if (_cmbVehiculoRuta.Items.Count > 0)
-            _cmbVehiculoRuta.SelectedIndex = Math.Max(0, IndiceDeVehiculo(_cmbVehiculoRuta, vehRutaPrevio));
-        if (_cmbVehiculos.Items.Count > 0)
-            _cmbVehiculos.SelectedIndex = Math.Max(0, IndiceDeVehiculo(_cmbVehiculos, vehPrevio));
-        ActualizarDetalleVehiculo();
+        RellenarVehiculosRuta();
+        RellenarVehiculosFlota();
 
         _gridPila.Rows.Clear();
         TrazaOperacion[] trazas = _almacen.ObtenerTrazaAuditoria();
@@ -489,6 +541,39 @@ public sealed class ModuloDespachoControl : UserControl
         }
 
         ActualizarResumenPedidoSeleccionado();
+    }
+
+    /// <summary>
+    /// Muestra en el selector de ruta solo los camiones del almacén de salida elegido.
+    /// </summary>
+    private void RellenarVehiculosRuta()
+    {
+        string? previo = (_cmbVehiculoRuta.SelectedItem as Vehiculo)?.Id;
+        _cmbVehiculoRuta.Items.Clear();
+        if (_cmbAlmacenSalida.SelectedItem is not NodoDistribucion almacen)
+            return;
+
+        foreach (Vehiculo v in _almacen.ObtenerFlotaPorAlmacen(almacen.Id))
+            _cmbVehiculoRuta.Items.Add(v);
+        if (_cmbVehiculoRuta.Items.Count > 0)
+            _cmbVehiculoRuta.SelectedIndex = IndiceDeVehiculo(_cmbVehiculoRuta, previo);
+    }
+
+    /// <summary>
+    /// Muestra en el selector de flota solo los camiones del almacén elegido y actualiza sus barras de carga.
+    /// </summary>
+    private void RellenarVehiculosFlota()
+    {
+        string? previo = (_cmbVehiculos.SelectedItem as Vehiculo)?.Id;
+        _cmbVehiculos.Items.Clear();
+        if (_cmbAlmacenFlota.SelectedItem is NodoDistribucion almacen)
+        {
+            foreach (Vehiculo v in _almacen.ObtenerFlotaPorAlmacen(almacen.Id))
+                _cmbVehiculos.Items.Add(v);
+        }
+        if (_cmbVehiculos.Items.Count > 0)
+            _cmbVehiculos.SelectedIndex = IndiceDeVehiculo(_cmbVehiculos, previo);
+        ActualizarDetalleVehiculo();
     }
 
     private void ActualizarDetalleVehiculo()
