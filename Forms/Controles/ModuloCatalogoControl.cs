@@ -2,6 +2,7 @@ using System.Drawing;
 using System.Windows.Forms;
 using LogisticaRuteo.Domain.Entities;
 using LogisticaRuteo.Domain.Enums;
+using LogisticaRuteo.Domain.Enums;
 using LogisticaRuteo.Services.Servicios;
 using LogisticaRuteo.Forms.Tema;
 
@@ -14,6 +15,7 @@ namespace LogisticaRuteo.Forms.Controles;
 public sealed class ModuloCatalogoControl : UserControl
 {
     private readonly ServicioCatalogoIndexacion _catalogo;
+    private readonly ServicioAlmacenDespacho _almacen;
 
     private TextBox _txtBuscarGuia = null!;
     private Label _lblResultadoBusqueda = null!;
@@ -27,9 +29,10 @@ public sealed class ModuloCatalogoControl : UserControl
     /// <summary>
     /// Construye el módulo de catálogo (solo consulta; los paquetes se dan de alta desde recepción).
     /// </summary>
-    public ModuloCatalogoControl(ServicioCatalogoIndexacion catalogo)
+    public ModuloCatalogoControl(ServicioCatalogoIndexacion catalogo, ServicioAlmacenDespacho almacen)
     {
         _catalogo = catalogo;
+        _almacen = almacen;
         BackColor = TemaVisual.FondoContenido;
         Dock = DockStyle.Fill;
         ConstruirInterfaz();
@@ -124,6 +127,7 @@ public sealed class ModuloCatalogoControl : UserControl
         _gridCatalogo.Columns.Add("Peso", "Peso (kg)");
         _gridCatalogo.Columns.Add("CP", "C.P.");
         _gridCatalogo.Columns.Add("Descripcion", "Descripción");
+        _gridCatalogo.Columns.Add("Estado", "Estado actual");
         _gridCatalogo.CellDoubleClick += (_, e) =>
         {
             if (e.RowIndex >= 0)
@@ -192,12 +196,36 @@ public sealed class ModuloCatalogoControl : UserControl
         }
     }
 
+    /// <summary>
+    /// Estado operativo actual del paquete, a partir de su pedido (o "Solo en catálogo" si no tiene pedido).
+    /// </summary>
+    private static string EstadoDe(string numeroGuia, Pedido[] pedidos)
+    {
+        for (int i = 0; i < pedidos.Length; i++)
+        {
+            Pedido p = pedidos[i];
+            if (!string.Equals(p.Paquete.NumeroGuia, numeroGuia, StringComparison.OrdinalIgnoreCase))
+                continue;
+            return p.Estado switch
+            {
+                EstadoPedido.Entregado => $"Entregado ({p.VehiculoAsignadoId})",
+                EstadoPedido.AsignadoAVehiculo => $"En camión {p.VehiculoAsignadoId}",
+                EstadoPedido.EnColaDespacho => "En cola de prioridad",
+                EstadoPedido.EnRecepcion => "En buffer de recepción",
+                _ => p.Estado.ToString()
+            };
+        }
+        return "Solo en catálogo";
+    }
+
     public void RefrescarDatos()
     {
         _gridCatalogo.Rows.Clear();
+        Pedido[] pedidos = _almacen.ObtenerTodosLosPedidos();
         foreach (Paquete p in _catalogo.ObtenerTodos())
         {
-            _gridCatalogo.Rows.Add(p.NumeroGuia, p.Servicio.ToString(), p.PesoKg.ToString("F2"), p.CodigoPostal.ToString("D5"), p.Descripcion);
+            _gridCatalogo.Rows.Add(p.NumeroGuia, p.Servicio.ToString(), p.PesoKg.ToString("F2"),
+                p.CodigoPostal.ToString("D5"), p.Descripcion, EstadoDe(p.NumeroGuia, pedidos));
         }
 
         EstadisticasHash h = _catalogo.ObtenerEstadisticasHash();

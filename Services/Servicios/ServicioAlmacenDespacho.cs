@@ -22,6 +22,7 @@ public sealed class ServicioAlmacenDespacho
     private readonly ArregloDinamicoPropio<Pedido> _todosLosPedidos;
     private readonly TablaHash<string, Pedido> _pedidosPorId;
     private readonly TablaHash<string, Vehiculo> _vehiculosPorId;
+    private readonly ArregloDinamicoPropio<TrazaOperacion> _registrosDefinitivos;
     private int _secuenciaTraza = 1;
 
     /// <summary>
@@ -37,6 +38,7 @@ public sealed class ServicioAlmacenDespacho
         _todosLosPedidos = new ArregloDinamicoPropio<Pedido>(32);
         _pedidosPorId = new TablaHash<string, Pedido>(61);
         _vehiculosPorId = new TablaHash<string, Vehiculo>(17);
+        _registrosDefinitivos = new ArregloDinamicoPropio<TrazaOperacion>(8);
     }
 
     /// <summary>
@@ -332,27 +334,54 @@ public sealed class ServicioAlmacenDespacho
     }
 
     /// <summary>
-    /// Revierte la última operación registrada desapilando de la <see cref="PilaEnlazada{T}"/> (Undo / Rollback).
-    /// Lanza <see cref="EstructuraVaciaException"/> si no hay operaciones que revertir.
+    /// Revierte la última operación reversible (LIFO). Las trazas de paquetes ya entregados no se pueden deshacer:
+    /// se retiran de la pila como registro definitivo, se informa cada una y se continúa con la siguiente operación
+    /// reversible. Así la pila nunca queda bloqueada en una entrega.
     /// </summary>
-    public TrazaOperacion RevertirUltimaOperacion()
+    public ResultadoReversion RevertirUltimaOperacion()
     {
-        // Regla de negocio: una entrega es definitiva. Si el tope corresponde a un paquete entregado,
-        // no se desapila ni se modifica nada; se informa el error controlado.
-        TrazaOperacion tope = _pilaAuditoria.Cima();
-        if (_pedidosPorId.IntentarBuscar(tope.PedidoId, out Pedido? pedidoTope, out _)
-            && pedidoTope is not null
-            && pedidoTope.Estado == EstadoPedido.Entregado)
+        var advertencias = new ArregloDinamicoPropio<string>(4);
+        while (true)
         {
-            throw new OperacionNoReversibleException(
-                pedidoTope.Paquete.NumeroGuia,
-                $"No es posible revertir: el paquete {pedidoTope.Paquete.NumeroGuia} ya fue entregado.");
+            if (_pilaAuditoria.EstaVacia && advertencias.Cantidad > 0)
+                throw new LogisticaException(
+                    "No quedan operaciones reversibles. " + string.Join(" ", advertencias.ObtenerCopiaArreglo()));
+
+            TrazaOperacion tope = _pilaAuditoria.Cima(); // lanza EstructuraVaciaException si la pila está vacía
+
+            if (!EsDefinitiva(tope))
+            {
+                TrazaOperacion revertida = _pilaAuditoria.Desapilar();
+                DeshacerTraza(revertida);
+                return new ResultadoReversion { Revertida = revertida, Advertencias = advertencias.ObtenerCopiaArreglo() };
+            }
+
+            TrazaOperacion definitiva = _pilaAuditoria.Desapilar();
+            _registrosDefinitivos.Agregar(definitiva);
+            advertencias.Agregar(
+                $"No es posible revertir: el paquete {NombreGuia(definitiva.PedidoId)} ya fue entregado. Se conserva como registro definitivo.");
         }
+    }
 
-        TrazaOperacion traza = _pilaAuditoria.Desapilar();
+    /// <summary>
+    /// Registros de operaciones de paquetes entregados que ya no se pueden revertir.
+    /// </summary>
+    public TrazaOperacion[] ObtenerRegistrosDefinitivos() => _registrosDefinitivos.ObtenerCopiaArreglo();
 
+    private bool EsDefinitiva(TrazaOperacion traza) =>
+        _pedidosPorId.IntentarBuscar(traza.PedidoId, out Pedido? pedido, out _)
+        && pedido is not null
+        && pedido.Estado == EstadoPedido.Entregado;
+
+    private string NombreGuia(string pedidoId) =>
+        _pedidosPorId.IntentarBuscar(pedidoId, out Pedido? pedido, out _) && pedido is not null
+            ? pedido.Paquete.NumeroGuia
+            : pedidoId;
+
+    private void DeshacerTraza(TrazaOperacion traza)
+    {
         if (!_pedidosPorId.IntentarBuscar(traza.PedidoId, out Pedido? pedido, out _) || pedido is null)
-            return traza;
+            return;
 
         switch (traza.TipoOperacion)
         {
@@ -388,7 +417,7 @@ public sealed class ServicioAlmacenDespacho
                 break;
         }
 
-        return traza;
+        return;
     }
 
     /// <summary>

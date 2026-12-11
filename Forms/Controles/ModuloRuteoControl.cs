@@ -20,6 +20,7 @@ public sealed class ModuloRuteoControl : UserControl
     private readonly ServicioAlmacenDespacho _almacen;
     private DataGridView _gridCarros = null!;
     private ComboBox _cmbVehiculoEntrega = null!;
+    private TabPage _tabCarros = null!;
     private Button _btnEntregar = null!;
     private DataGridView _gridEntregados = null!;
     private readonly Action _notificarCambioGlobal;
@@ -210,6 +211,7 @@ public sealed class ModuloRuteoControl : UserControl
             new Font("Segoe UI", 9.5F, FontStyle.Bold));
 
         var pestanas = new TabControl { Dock = DockStyle.Fill, Font = TemaVisual.FuenteNormal };
+        pestanas.SelectedIndexChanged += (_, _) => ActualizarTablasEntregas();
 
         var tabHoja = new TabPage("Hoja de ruta recursiva");
         _txtHojaRuta = new TextBox
@@ -261,6 +263,7 @@ public sealed class ModuloRuteoControl : UserControl
         pestanas.TabPages.Add(tabTraza);
         pestanas.TabPages.Add(tabEntregas);
         var tabCarros = new TabPage("Carros con carga para entregar");
+        _tabCarros = tabCarros;
         _gridCarros = new DataGridView { Dock = DockStyle.Fill };
         TemaVisual.EstilizarGrid(_gridCarros);
         _gridCarros.Columns.Add("Vehiculo", "Vehículo");
@@ -777,11 +780,16 @@ public sealed class ModuloRuteoControl : UserControl
         if (_cmbDestino.Items.Count > 0)
             _cmbDestino.SelectedIndex = IndiceDe(_cmbDestino, destinoPrevio ?? "PR-01");
 
+        ActualizarTablasEntregas();
         ActualizarMatrizAdyacencia();
         _lienzo.Invalidate();
         ValidarSeleccionActual();
-        ActualizarTablasEntregas();
     }
+
+    /// <summary>
+    /// Actualiza las tablas de carros con carga y de pedidos entregados (lo llama el menú al abrir el módulo).
+    /// </summary>
+    public void RefrescarEntregas() => ActualizarTablasEntregas();
 
     /// <summary>
     /// Llena las tablas de carros con carga y de pedidos entregados.
@@ -790,6 +798,7 @@ public sealed class ModuloRuteoControl : UserControl
     {
         _gridCarros.Rows.Clear();
         Vehiculo[] flota = _almacen.ObtenerVehiculosConCarga();
+        _tabCarros.Text = $"Carros con carga para entregar ({flota.Length})";
         for (int i = 0; i < flota.Length; i++)
         {
             Vehiculo v = flota[i];

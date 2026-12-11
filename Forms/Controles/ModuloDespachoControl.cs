@@ -432,11 +432,14 @@ public sealed class ModuloDespachoControl : UserControl
     {
         try
         {
-            TrazaOperacion revertida = _almacen.RevertirUltimaOperacion();
+            ResultadoReversion r = _almacen.RevertirUltimaOperacion();
             _notificarCambioGlobal();
+            string aviso = r.Advertencias.Length == 0
+                ? string.Empty
+                : Environment.NewLine + Environment.NewLine + string.Join(Environment.NewLine, r.Advertencias);
             MessageBox.Show(
                 this,
-                $"Operación revertida (LIFO): {revertida.TipoOperacion}\n{revertida.Descripcion}",
+                $"Operación revertida (LIFO): {r.Revertida.TipoOperacion}\n{r.Revertida.Descripcion}{aviso}",
                 "Rollback completado",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Information);
@@ -499,7 +502,8 @@ public sealed class ModuloDespachoControl : UserControl
 
         _gridPila.Rows.Clear();
         TrazaOperacion[] trazas = _almacen.ObtenerTrazaAuditoria();
-        _lblPilaEstado.Text = $"Tope de pila: {trazas.Length} operaciones reversibles";
+        _lblPilaEstado.Text =
+            $"Tope de pila: {trazas.Length} operaciones reversibles · registros definitivos: {_almacen.ObtenerRegistrosDefinitivos().Length}";
         for (int i = 0; i < trazas.Length; i++)
         {
             TrazaOperacion t = trazas[i];

@@ -629,17 +629,17 @@ public static class SuitePruebasSistema
             Afirmar.Igual(EstadoPedido.Entregado, PedidoPorId(e.Almacen.ObtenerTodosLosPedidos(), "PED-1001").Estado, "PED-1001 entregado");
         }));
 
-        casos.Agregar(new("E02", "Logística", "No se puede revertir un paquete entregado y la pila no se modifica", () =>
+        casos.Agregar(new("E02", "Logística", "Revertir tras una entrega omite las entregas definitivas y deshace la última operación reversible", () =>
         {
             Escenario e = Escenario.Crear();
             e.Despacho.DespacharConRuta("PED-1001", "ALM-CDMX", "VEH-CDMX-04");
             e.Despacho.EntregarEnRuta("VEH-CDMX-04", "ALM-CDMX", "PR-01");
-            int operacionesAntes = e.Almacen.CantidadOperacionesReversibles;
 
-            OperacionNoReversibleException ex = Afirmar.Lanza<OperacionNoReversibleException>(
-                () => e.Almacen.RevertirUltimaOperacion(), "revertir una entrega");
-            Afirmar.Contiene(ex.Message, "ya fue entregado", "mensaje de error controlado");
-            Afirmar.Igual(operacionesAntes, e.Almacen.CantidadOperacionesReversibles, "la pila conserva sus operaciones");
+            ResultadoReversion r = e.Almacen.RevertirUltimaOperacion();
+            Afirmar.Verdadero(r.Advertencias.Length > 0, "se informan las entregas que no se pueden revertir");
+            Afirmar.Igual("PED-1005", r.Revertida.PedidoId, "se deshace la última operación reversible");
+            Afirmar.Verdadero(e.Almacen.ObtenerRegistrosDefinitivos().Length > 0, "las entregas quedan como registro definitivo");
+            Afirmar.Igual(EstadoPedido.Entregado, PedidoPorId(e.Almacen.ObtenerTodosLosPedidos(), "PED-1001").Estado, "PED-1001 sigue entregado");
         }));
 
         casos.Agregar(new("E03", "Logística", "Sin paquetes a bordo con parada en la ruta, la entrega se rechaza", () =>
@@ -683,6 +683,17 @@ public static class SuitePruebasSistema
             SeleccionRutaInvalidaException ex = Afirmar.Lanza<SeleccionRutaInvalidaException>(
                 () => e.Despacho.ValidarSeleccionRuta("ALM-CDMX", "PR-02"), "destino ya entregado");
             Afirmar.Contiene(ex.Message, "ya fueron entregados", "mensaje de cancelación por entrega");
+        }));
+
+        casos.Agregar(new("E08", "Logística", "Un camión con paquetes pendientes por entregar aparece en la lista de carga", () =>
+        {
+            Escenario e = Escenario.Crear();
+            Afirmar.Igual(0, e.Almacen.ObtenerVehiculosConCarga().Length, "sin camiones con carga al inicio");
+            e.Despacho.DespacharConRuta("PED-1001", "ALM-CDMX", "VEH-CDMX-04");
+            Vehiculo[] conCarga = e.Almacen.ObtenerVehiculosConCarga();
+            Afirmar.Igual(1, conCarga.Length, "un camión con carga tras despachar");
+            Afirmar.Igual("VEH-CDMX-04", conCarga[0].Id, "es el camión que despachó");
+            Afirmar.Igual(0, e.Almacen.ObtenerPedidosEntregados().Length, "aún no hay entregas");
         }));
 
         return casos.ObtenerCopiaArreglo();

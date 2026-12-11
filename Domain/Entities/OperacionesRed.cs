@@ -25,3 +25,19 @@ public sealed class ResultadoEliminacionNodo
     /// </summary>
     public string? NodoReemplazoId { get; init; }
 }
+
+/// <summary>
+/// Resultado de una reversión: la operación deshecha y las entregas que se omitieron por ser definitivas.
+/// </summary>
+public sealed class ResultadoReversion
+{
+    /// <summary>
+    /// Traza de la operación que se revirtió.
+    /// </summary>
+    public TrazaOperacion Revertida { get; init; } = null!;
+
+    /// <summary>
+    /// Avisos de las entregas que no se pueden revertir y se conservaron como registro definitivo.
+    /// </summary>
+    public string[] Advertencias { get; init; } = Array.Empty<string>();
+}
