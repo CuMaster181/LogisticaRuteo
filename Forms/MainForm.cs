@@ -78,7 +78,7 @@ public sealed class MainForm : Form
         _modRecepcion = new ModuloRecepcionControl(_almacen, _catalogo, _ruteo, RefrescarTodosLosModulos);
         _modDespacho = new ModuloDespachoControl(_almacen, _despachoRuta, _ruteo, RefrescarTodosLosModulos);
         _modCatalogo = new ModuloCatalogoControl(_catalogo);
-        _modRuteo = new ModuloRuteoControl(_ruteo, _edicion, _despachoRuta, RefrescarTodosLosModulos);
+        _modRuteo = new ModuloRuteoControl(_ruteo, _edicion, _despachoRuta, _almacen, RefrescarTodosLosModulos);
         _modBenchmark = new ModuloBenchmarkControl(_benchmark);
         _modPruebas = new ModuloPruebasControl();
 

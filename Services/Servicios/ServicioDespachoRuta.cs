@@ -166,8 +166,9 @@ public sealed class ServicioDespachoRuta
     }
 
     /// <summary>
-    /// Valida una combinación almacén origen / punto destino antes de calcular Dijkstra.
-    /// Solo es válida si existe al menos un pendiente con ese destino guardado en ese almacén.
+    /// Valida la selección de origen y destino antes del diagnóstico de ruta. Solo se cancela si no existe
+    /// ningún paquete activo con ese destino (ni en almacén ni en camión) o si todos ya fueron entregados.
+    /// Si el paquete existe en cualquier ubicación, la ruta se calcula como diagnóstico.
     /// </summary>
     /// <exception cref="SeleccionRutaInvalidaException">Con un mensaje listo para mostrar al usuario.</exception>
     public void ValidarSeleccionRuta(string origenId, string destinoId)
@@ -185,50 +186,137 @@ public sealed class ServicioDespachoRuta
         if (_ruteo.ObtenerNodo(destino) is null)
             throw new SeleccionRutaInvalidaException($"El destino '{destino}' no existe en la red.");
 
-        Pedido[] pendientes = _almacen.ObtenerPendientes();
-        int enOrigen = 0;
-        var otrosAlmacenes = new ArregloDinamicoPropio<string>(4);
-        for (int i = 0; i < pendientes.Length; i++)
-        {
-            Pedido p = pendientes[i];
-            if (!string.Equals(p.NodoDestinoId, destino, StringComparison.OrdinalIgnoreCase))
-                continue;
-
-            if (string.Equals(p.NodoOrigenId, origen, StringComparison.OrdinalIgnoreCase))
-            {
-                enOrigen++;
-                continue;
-            }
-
-            bool registrado = false;
-            for (int j = 0; j < otrosAlmacenes.Cantidad; j++)
-            {
-                if (string.Equals(otrosAlmacenes[j], p.NodoOrigenId, StringComparison.OrdinalIgnoreCase))
-                {
-                    registrado = true;
-                    break;
-                }
-            }
-            if (!registrado)
-                otrosAlmacenes.Agregar(p.NodoOrigenId);
-        }
-
-        if (enOrigen > 0)
+        if (PaquetesHacia(destino).Length > 0)
             return;
 
-        // Un paquete de ese origen y destino que ya va en camión tiene prioridad sobre cualquier otro aviso
-        Pedido? yaEnCamion = BuscarEnCamionParaRuta(origen, destino);
-        if (yaEnCamion is not null)
-            throw new SeleccionRutaInvalidaException(MensajeYaEnCamion(yaEnCamion));
-
-        if (otrosAlmacenes.Cantidad == 0)
+        if (HayEntregadosHacia(destino))
             throw new SeleccionRutaInvalidaException(
-                $"No hay paquetes en {origen} con destino a {destino}. No se puede generar la ruta.");
+                $"Los paquetes con destino a {destino} ya fueron entregados. No se puede generar la ruta.");
 
-        string lista = string.Join(", ", otrosAlmacenes.ObtenerCopiaArreglo());
         throw new SeleccionRutaInvalidaException(
-            $"Los paquetes con destino a {destino} no están en {origen}; se encuentran en {lista}. " +
-            "Seleccione ese almacén para generar la ruta.");
+            $"No hay paquetes con destino a {destino}. No se puede generar la ruta.");
+    }
+
+    /// <summary>
+    /// Describe, para cada paquete activo con destino dado, dónde está: dentro de un camión (y de qué almacén)
+    /// o dentro de un almacén. Sirve como diagnóstico junto a la ruta calculada.
+    /// </summary>
+    public string DescribirPaquetesRuta(string origenId, string destinoId)
+    {
+        string origen = origenId.Trim().ToUpperInvariant();
+        string destino = destinoId.Trim().ToUpperInvariant();
+        Pedido[] hacia = PaquetesHacia(destino);
+        if (hacia.Length == 0)
+            return $"No hay paquetes activos con destino a {destino}.";
+
+        var sb = new StringBuilder();
+        for (int i = 0; i < hacia.Length; i++)
+        {
+            Pedido p = hacia[i];
+            string guia = p.Paquete.NumeroGuia;
+            if (p.Estado == EstadoPedido.AsignadoAVehiculo)
+            {
+                Vehiculo? camion = _almacen.ObtenerVehiculo(p.VehiculoAsignadoId ?? string.Empty);
+                string almacenCamion = camion?.AlmacenId ?? "desconocido";
+                if (string.Equals(almacenCamion, origen, StringComparison.OrdinalIgnoreCase))
+                    sb.AppendLine($"• {guia}: va en el camión {p.VehiculoAsignadoId} de {origen}. Se entrega si su parada está en la ruta.");
+                else
+                    sb.AppendLine($"• {guia}: va en el camión {p.VehiculoAsignadoId} de {almacenCamion}; no puede entregarse desde {origen}.");
+            }
+            else if (string.Equals(p.NodoOrigenId, origen, StringComparison.OrdinalIgnoreCase))
+            {
+                sb.AppendLine($"• {guia}: está dentro de {NombreNodo(origen)}. Debe subir a un camión de ese almacén.");
+            }
+            else
+            {
+                sb.AppendLine($"• {guia}: está dentro de {NombreNodo(p.NodoOrigenId)}. No puede salir desde {origen}.");
+            }
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// Indica si el camión indicado, que pertenece al almacén de origen, lleva al menos un paquete
+    /// cuya parada está en la ruta calculada.
+    /// </summary>
+    public bool PuedeEntregarEnRuta(string vehiculoId, string origenId, string destinoId)
+    {
+        Vehiculo? camion = _almacen.ObtenerVehiculo(vehiculoId);
+        if (camion is null || !string.Equals(camion.AlmacenId, origenId.Trim(), StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        RutaEntrega ruta = _ruteo.CalcularRutaOptima(origenId.Trim().ToUpperInvariant(), destinoId.Trim().ToUpperInvariant());
+        if (!ruta.ExisteRuta)
+            return false;
+
+        Pedido[] aBordo = camion.ObtenerPedidosAsignados();
+        for (int i = 0; i < aBordo.Length; i++)
+        {
+            if (aBordo[i].Estado == EstadoPedido.AsignadoAVehiculo && EsParadaDeRuta(aBordo[i].NodoDestinoId, ruta.SecuenciaNodos))
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Entrega desde el camión los paquetes cuyas paradas están en la ruta de origen a destino.
+    /// Los demás paquetes del camión se quedan a bordo.
+    /// </summary>
+    public Pedido[] EntregarEnRuta(string vehiculoId, string origenId, string destinoId)
+    {
+        string origen = origenId.Trim().ToUpperInvariant();
+        string destino = destinoId.Trim().ToUpperInvariant();
+        Vehiculo camion = _almacen.ObtenerVehiculo(vehiculoId)
+            ?? throw new ElementoNoEncontradoException(vehiculoId, $"No existe el vehículo '{vehiculoId}'.");
+
+        if (!string.Equals(camion.AlmacenId, origen, StringComparison.OrdinalIgnoreCase))
+            throw new LogisticaException(
+                $"El camión {camion.Id} pertenece a {camion.AlmacenId}. Solo puede entregar paquetes de su propio almacén.");
+
+        RutaEntrega ruta = _ruteo.CalcularRutaOptima(origen, destino);
+        if (!ruta.ExisteRuta)
+            throw new RutaNoEncontradaException(origen, destino);
+
+        NodoDistribucion[] nodos = ruta.SecuenciaNodos;
+        var paradas = new string[nodos.Length - 1];
+        for (int i = 1; i < nodos.Length; i++)
+            paradas[i - 1] = nodos[i].Id;
+
+        Pedido[] entregados = _almacen.EntregarPaquetesEnParadas(camion.Id, paradas);
+        if (entregados.Length == 0)
+            throw new LogisticaException(
+                $"Ningún paquete a bordo de {camion.Id} tiene su parada en la ruta {origen} -> {destino}.");
+        return entregados;
+    }
+
+    private Pedido[] PaquetesHacia(string destino)
+    {
+        var resultado = new ArregloDinamicoPropio<Pedido>(8);
+        Pedido[] activos = _almacen.ObtenerPedidosActivos();
+        for (int i = 0; i < activos.Length; i++)
+        {
+            if (string.Equals(activos[i].NodoDestinoId, destino, StringComparison.OrdinalIgnoreCase))
+                resultado.Agregar(activos[i]);
+        }
+        return resultado.ObtenerCopiaArreglo();
+    }
+
+    private bool HayEntregadosHacia(string destino)
+    {
+        Pedido[] todos = _almacen.ObtenerTodosLosPedidos();
+        for (int i = 0; i < todos.Length; i++)
+        {
+            if (todos[i].Estado == EstadoPedido.Entregado
+                && string.Equals(todos[i].NodoDestinoId, destino, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
+    private string NombreNodo(string nodoId)
+    {
+        NodoDistribucion? nodo = _ruteo.ObtenerNodo(nodoId);
+        return nodo is null ? nodoId : $"{nodo.Id} ({nodo.Nombre})";
     }
 
     /// <summary>
@@ -298,25 +386,6 @@ public sealed class ServicioDespachoRuta
         if (enCamion is not null)
             throw new LogisticaException(MensajeYaEnCamion(enCamion));
         throw new ElementoNoEncontradoException(pedidoId, $"El pedido '{pedidoId}' no está pendiente de despacho.");
-    }
-
-    /// <summary>
-    /// Busca un paquete ya cargado en camión con el mismo origen y destino que la ruta solicitada.
-    /// </summary>
-    private Pedido? BuscarEnCamionParaRuta(string origen, string destino)
-    {
-        Pedido[] activos = _almacen.ObtenerPedidosActivos();
-        for (int i = 0; i < activos.Length; i++)
-        {
-            Pedido p = activos[i];
-            if (p.Estado == EstadoPedido.AsignadoAVehiculo
-                && string.Equals(p.NodoOrigenId, origen, StringComparison.OrdinalIgnoreCase)
-                && string.Equals(p.NodoDestinoId, destino, StringComparison.OrdinalIgnoreCase))
-            {
-                return p;
-            }
-        }
-        return null;
     }
 
     /// <summary>

@@ -138,6 +138,78 @@ public sealed class ServicioAlmacenDespacho
     }
 
     /// <summary>
+    /// Entrega, desde un camión, los paquetes a bordo cuyo destino es una de las paradas indicadas.
+    /// Los demás paquetes permanecen en el camión. Cada entrega queda registrada en la pila de auditoría.
+    /// </summary>
+    public Pedido[] EntregarPaquetesEnParadas(string vehiculoId, string[] paradasIds)
+    {
+        Vehiculo vehiculo = ObtenerVehiculo(vehiculoId)
+            ?? throw new ElementoNoEncontradoException(vehiculoId, $"No existe el vehículo '{vehiculoId}'.");
+
+        Pedido[] aBordo = vehiculo.ObtenerPedidosAsignados();
+        var entregados = new ArregloDinamicoPropio<Pedido>(Math.Max(1, aBordo.Length));
+        for (int i = 0; i < aBordo.Length; i++)
+        {
+            Pedido p = aBordo[i];
+            if (p.Estado != EstadoPedido.AsignadoAVehiculo || !EstaEnParadas(p.NodoDestinoId, paradasIds))
+                continue;
+            if (!vehiculo.RetirarPedido(p.Id))
+                continue;
+
+            p.Estado = EstadoPedido.Entregado;
+            // VehiculoAsignadoId se conserva como historial: indica qué camión realizó la entrega.
+            ApilarTraza(
+                TipoOperacionTraza.Entrega,
+                p,
+                EstadoPedido.AsignadoAVehiculo,
+                EstadoPedido.Entregado,
+                vehiculo.Id,
+                null,
+                $"Guía {p.Paquete.NumeroGuia} entregada en {p.NodoDestinoId} desde {vehiculo.Id}.");
+            entregados.Agregar(p);
+        }
+        return entregados.ObtenerCopiaArreglo();
+    }
+
+    private static bool EstaEnParadas(string nodoId, string[] paradasIds)
+    {
+        for (int i = 0; i < paradasIds.Length; i++)
+        {
+            if (string.Equals(paradasIds[i], nodoId, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Vehículos que todavía llevan paquetes pendientes por entregar.
+    /// </summary>
+    public Vehiculo[] ObtenerVehiculosConCarga()
+    {
+        var resultado = new ArregloDinamicoPropio<Vehiculo>(8);
+        for (int i = 0; i < _flota.Cantidad; i++)
+        {
+            if (_flota[i].CantidadPedidos > 0)
+                resultado.Agregar(_flota[i]);
+        }
+        return resultado.ObtenerCopiaArreglo();
+    }
+
+    /// <summary>
+    /// Pedidos ya entregados, con el camión que realizó la entrega.
+    /// </summary>
+    public Pedido[] ObtenerPedidosEntregados()
+    {
+        var resultado = new ArregloDinamicoPropio<Pedido>(16);
+        for (int i = 0; i < _todosLosPedidos.Cantidad; i++)
+        {
+            if (_todosLosPedidos[i].Estado == EstadoPedido.Entregado)
+                resultado.Agregar(_todosLosPedidos[i]);
+        }
+        return resultado.ObtenerCopiaArreglo();
+    }
+
+    /// <summary>
     /// Busca un pedido que ya salió en un camión (estado AsignadoAVehiculo), por ID o por número de guía.
     /// </summary>
     public Pedido? BuscarEnCamion(string idOGuia)
@@ -265,6 +337,18 @@ public sealed class ServicioAlmacenDespacho
     /// </summary>
     public TrazaOperacion RevertirUltimaOperacion()
     {
+        // Regla de negocio: una entrega es definitiva. Si el tope corresponde a un paquete entregado,
+        // no se desapila ni se modifica nada; se informa el error controlado.
+        TrazaOperacion tope = _pilaAuditoria.Cima();
+        if (_pedidosPorId.IntentarBuscar(tope.PedidoId, out Pedido? pedidoTope, out _)
+            && pedidoTope is not null
+            && pedidoTope.Estado == EstadoPedido.Entregado)
+        {
+            throw new OperacionNoReversibleException(
+                pedidoTope.Paquete.NumeroGuia,
+                $"No es posible revertir: el paquete {pedidoTope.Paquete.NumeroGuia} ya fue entregado.");
+        }
+
         TrazaOperacion traza = _pilaAuditoria.Desapilar();
 
         if (!_pedidosPorId.IntentarBuscar(traza.PedidoId, out Pedido? pedido, out _) || pedido is null)

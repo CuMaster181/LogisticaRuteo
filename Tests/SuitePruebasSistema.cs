@@ -574,20 +574,19 @@ public static class SuitePruebasSistema
             Afirmar.NoNulo(e.Almacen.BuscarPendiente("PED-1001"), "el paquete sigue pendiente");
         }));
 
-        casos.Agregar(new("V05", "Logística", "Ruta bloqueada si no hay paquetes en el origen y se indica el almacén real", () =>
+        casos.Agregar(new("V05", "Logística", "Diagnóstico: si el paquete está en otro almacén, se indica dónde está", () =>
         {
             Escenario e = Escenario.Crear();
-            SeleccionRutaInvalidaException ex = Afirmar.Lanza<SeleccionRutaInvalidaException>(
-                () => e.Despacho.ValidarSeleccionRuta("ALM-GDL", "PR-02"), "GDL sin paquetes para PR-02");
-            Afirmar.Contiene(ex.Message, "ALM-CDMX", "mensaje indica el almacén real");
+            string diagnostico = e.Despacho.DescribirPaquetesRuta("ALM-GDL", "PR-02");
+            Afirmar.Contiene(diagnostico, "Almacén Central CDMX", "indica el almacén donde está el paquete");
         }));
 
-        casos.Agregar(new("V06", "Logística", "Ruta bloqueada si el destino no tiene ningún paquete pendiente", () =>
+        casos.Agregar(new("V06", "Logística", "Ruta cancelada si no hay paquetes con ese destino en ninguna ubicación", () =>
         {
             Escenario e = Escenario.Crear();
             SeleccionRutaInvalidaException ex = Afirmar.Lanza<SeleccionRutaInvalidaException>(
                 () => e.Despacho.ValidarSeleccionRuta("ALM-CDMX", "PR-AISL"), "destino sin paquetes");
-            Afirmar.Contiene(ex.Message, "No hay paquetes en ALM-CDMX con destino a PR-AISL", "mensaje de validación");
+            Afirmar.Contiene(ex.Message, "No hay paquetes con destino a PR-AISL", "mensaje de cancelación");
         }));
 
         casos.Agregar(new("V07", "Logística", "Ruta permitida cuando el origen sí tiene paquetes para el destino", () =>
@@ -614,7 +613,89 @@ public static class SuitePruebasSistema
             }
         }));
 
+        // ===== Entrega del recorrido, pila y distancias (ajustes de lógica) =====
+        casos.Agregar(new("E01", "Logística", "Entrega en ruta: solo se dejan los paquetes cuyas paradas están en la ruta", () =>
+        {
+            Escenario e = Escenario.Crear();
+            e.Despacho.DespacharConRuta("PED-1002", "ALM-CDMX", "VEH-CDMX-04");   // destino CD-TOL, fuera de la ruta a PR-01
+            e.Despacho.DespacharConRuta("PED-1001", "ALM-CDMX", "VEH-CDMX-04");   // destino PR-01; consolida PED-1004, 1006 y 1010
+            Vehiculo camion = Afirmar.NoNulo(e.Almacen.ObtenerVehiculo("VEH-CDMX-04"), "camión");
+            Afirmar.Igual(5, camion.CantidadPedidos, "cinco paquetes a bordo antes de la ruta");
+
+            Pedido[] entregados = e.Despacho.EntregarEnRuta("VEH-CDMX-04", "ALM-CDMX", "PR-01");
+            Afirmar.Igual(4, entregados.Length, "entrega los cuatro con parada en la ruta");
+            Afirmar.Igual(1, camion.CantidadPedidos, "queda a bordo un paquete");
+            Afirmar.Igual("PED-1002", camion.ObtenerPedidosAsignados()[0].Id, "PED-1002 sigue en el camión");
+            Afirmar.Igual(EstadoPedido.Entregado, PedidoPorId(e.Almacen.ObtenerTodosLosPedidos(), "PED-1001").Estado, "PED-1001 entregado");
+        }));
+
+        casos.Agregar(new("E02", "Logística", "No se puede revertir un paquete entregado y la pila no se modifica", () =>
+        {
+            Escenario e = Escenario.Crear();
+            e.Despacho.DespacharConRuta("PED-1001", "ALM-CDMX", "VEH-CDMX-04");
+            e.Despacho.EntregarEnRuta("VEH-CDMX-04", "ALM-CDMX", "PR-01");
+            int operacionesAntes = e.Almacen.CantidadOperacionesReversibles;
+
+            OperacionNoReversibleException ex = Afirmar.Lanza<OperacionNoReversibleException>(
+                () => e.Almacen.RevertirUltimaOperacion(), "revertir una entrega");
+            Afirmar.Contiene(ex.Message, "ya fue entregado", "mensaje de error controlado");
+            Afirmar.Igual(operacionesAntes, e.Almacen.CantidadOperacionesReversibles, "la pila conserva sus operaciones");
+        }));
+
+        casos.Agregar(new("E03", "Logística", "Sin paquetes a bordo con parada en la ruta, la entrega se rechaza", () =>
+        {
+            Escenario e = Escenario.Crear();
+            e.Despacho.DespacharConRuta("PED-1002", "ALM-CDMX", "VEH-CDMX-04");   // destino CD-TOL, fuera de la ruta a PR-01
+            Afirmar.Lanza<LogisticaException>(
+                () => e.Despacho.EntregarEnRuta("VEH-CDMX-04", "ALM-CDMX", "PR-01"), "ninguna parada coincide");
+            Afirmar.Igual(1, e.Almacen.ObtenerVehiculo("VEH-CDMX-04")!.CantidadPedidos, "el paquete sigue a bordo");
+        }));
+
+        casos.Agregar(new("E04", "Grafos", "Una arista con distancia 0 se rechaza con mensaje explícito (no se corrige a 1)", () =>
+        {
+            ArgumentOutOfRangeException ex = Afirmar.Lanza<ArgumentOutOfRangeException>(
+                () => new AristaVial("ALM-CDMX", "CLA-CDMX", 0), "distancia cero");
+            Afirmar.Contiene(ex.Message, "mayor a 0", "mensaje de distancia");
+        }));
+
+        casos.Agregar(new("E05", "Logística", "Diagnóstico: paquete dentro de su almacén sin camión, ruta calculable pero sin entrega", () =>
+        {
+            Escenario e = Escenario.Crear();
+            e.Despacho.ValidarSeleccionRuta("ALM-CDMX", "PR-01");
+            string diagnostico = e.Despacho.DescribirPaquetesRuta("ALM-CDMX", "PR-01");
+            Afirmar.Contiene(diagnostico, "Debe subir a un camión", "paquete pendiente en su almacén");
+            Afirmar.Falso(e.Despacho.PuedeEntregarEnRuta("VEH-CDMX-04", "ALM-CDMX", "PR-01"), "sin camión no hay entrega");
+        }));
+
+        casos.Agregar(new("E06", "Logística", "Diagnóstico: paquete de otro almacén, se indica dónde está y no sale desde el origen", () =>
+        {
+            Escenario e = Escenario.Crear();
+            string diagnostico = e.Despacho.DescribirPaquetesRuta("ALM-GDL", "PR-01");
+            Afirmar.Contiene(diagnostico, "está dentro de ALM-CDMX", "indica el almacén real");
+            Afirmar.Contiene(diagnostico, "No puede salir desde ALM-GDL", "no sale desde el origen");
+        }));
+
+        casos.Agregar(new("E07", "Logística", "Ruta cancelada si todos los paquetes de ese destino ya fueron entregados", () =>
+        {
+            Escenario e = Escenario.Crear();
+            e.Despacho.DespacharConRuta("PED-1001", "ALM-CDMX", "VEH-CDMX-04");
+            e.Despacho.EntregarEnRuta("VEH-CDMX-04", "ALM-CDMX", "PR-01");   // también entrega PED-1004 en PR-02
+            SeleccionRutaInvalidaException ex = Afirmar.Lanza<SeleccionRutaInvalidaException>(
+                () => e.Despacho.ValidarSeleccionRuta("ALM-CDMX", "PR-02"), "destino ya entregado");
+            Afirmar.Contiene(ex.Message, "ya fueron entregados", "mensaje de cancelación por entrega");
+        }));
+
         return casos.ObtenerCopiaArreglo();
+    }
+
+    private static Pedido PedidoPorId(Pedido[] pedidos, string id)
+    {
+        for (int i = 0; i < pedidos.Length; i++)
+        {
+            if (pedidos[i].Id == id)
+                return pedidos[i];
+        }
+        throw new AfirmacionFallidaException($"No existe el pedido {id}.");
     }
 
     private static bool RutaContiene(ResultadoDespachoConsolidado r, string nodoId)

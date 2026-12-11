@@ -128,7 +128,12 @@ public enum TipoOperacionTraza
     /// <summary>
     /// Despacho consolidado en ruta para vehículo asignado.
     /// </summary>
-    DespachoRuta = 4
+    DespachoRuta = 4,
+
+    /// <summary>
+    /// Entrega de un paquete en su destino final, desde el camión que lo transportaba.
+    /// </summary>
+    Entrega = 5
 }
 
 /// <summary>

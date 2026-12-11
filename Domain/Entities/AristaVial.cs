@@ -51,7 +51,7 @@ public sealed class AristaVial
         if (string.IsNullOrWhiteSpace(destinoId))
             throw new ArgumentException("El nodo destino es obligatorio.", nameof(destinoId));
         if (distanciaKm <= 0)
-            throw new ArgumentOutOfRangeException(nameof(distanciaKm), "La distancia de la arista debe ser positiva.");
+            throw new ArgumentOutOfRangeException(nameof(distanciaKm), "La distancia entre vértices debe ser mayor a 0.");
 
         OrigenId = origenId.Trim().ToUpperInvariant();
         DestinoId = destinoId.Trim().ToUpperInvariant();

@@ -17,6 +17,11 @@ public sealed class ModuloRuteoControl : UserControl
     private readonly ServicioRuteoLogistico _ruteo;
     private readonly ServicioEdicionRed _edicion;
     private readonly ServicioDespachoRuta _despachoRuta;
+    private readonly ServicioAlmacenDespacho _almacen;
+    private DataGridView _gridCarros = null!;
+    private ComboBox _cmbVehiculoEntrega = null!;
+    private Button _btnEntregar = null!;
+    private DataGridView _gridEntregados = null!;
     private readonly Action _notificarCambioGlobal;
 
     private readonly ModoEdicionRed[] _modos =
@@ -58,9 +63,11 @@ public sealed class ModuloRuteoControl : UserControl
         ServicioRuteoLogistico ruteo,
         ServicioEdicionRed edicion,
         ServicioDespachoRuta despachoRuta,
+        ServicioAlmacenDespacho almacen,
         Action notificarCambioGlobal)
     {
         _ruteo = ruteo;
+        _almacen = almacen;
         _edicion = edicion;
         _despachoRuta = despachoRuta;
         _notificarCambioGlobal = notificarCambioGlobal;
@@ -85,7 +92,7 @@ public sealed class ModuloRuteoControl : UserControl
 
         // ----- Columna izquierda: cálculo, lienzo y edición -----
         var izquierda = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = new Padding(0, 0, 12, 0) };
-        izquierda.RowStyles.Add(new RowStyle(SizeType.Absolute, 120));
+        izquierda.RowStyles.Add(new RowStyle(SizeType.Absolute, 150));
         izquierda.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         izquierda.RowStyles.Add(new RowStyle(SizeType.Absolute, 120));
 
@@ -97,13 +104,21 @@ public sealed class ModuloRuteoControl : UserControl
         _cmbDestino = new ComboBox { Width = 190, DropDownStyle = ComboBoxStyle.DropDownList };
         _btnCalcular = TemaVisual.CrearBoton("Calcular ruta óptima", TemaVisual.CianPrimario);
         _btnCalcular.Click += (_, _) => CalcularRuta();
-        _cmbOrigen.SelectedIndexChanged += (_, _) => ValidarSeleccionActual();
+        _cmbOrigen.SelectedIndexChanged += (_, _) => { RellenarVehiculosEntrega(); ValidarSeleccionActual(); };
         _cmbDestino.SelectedIndexChanged += (_, _) => ValidarSeleccionActual();
+        _cmbVehiculoEntrega = new ComboBox { Width = 200, DropDownStyle = ComboBoxStyle.DropDownList };
+        _cmbVehiculoEntrega.SelectedIndexChanged += (_, _) => ActualizarBotonEntregar();
+        _btnEntregar = TemaVisual.CrearBoton("Entregar paquetes de esta ruta", TemaVisual.Esmeralda);
+        _btnEntregar.Enabled = false;
+        _btnEntregar.Click += (_, _) => EntregarPaquetes();
         flowCalc.Controls.Add(new Label { Text = "Origen:", AutoSize = true, Margin = new Padding(0, 8, 4, 0) });
         flowCalc.Controls.Add(_cmbOrigen);
         flowCalc.Controls.Add(new Label { Text = "Destino:", AutoSize = true, Margin = new Padding(10, 8, 4, 0) });
         flowCalc.Controls.Add(_cmbDestino);
         flowCalc.Controls.Add(_btnCalcular);
+        flowCalc.Controls.Add(new Label { Text = "Camión:", AutoSize = true, Margin = new Padding(10, 8, 4, 0) });
+        flowCalc.Controls.Add(_cmbVehiculoEntrega);
+        flowCalc.Controls.Add(_btnEntregar);
         cuerpoCalc.Controls.Add(flowCalc);
 
         Panel cardLienzo = TemaVisual.CrearTarjeta("Topología de la red logística (lienzo interactivo)", out Panel cuerpoLienzo);
@@ -245,7 +260,33 @@ public sealed class ModuloRuteoControl : UserControl
         pestanas.TabPages.Add(tabHoja);
         pestanas.TabPages.Add(tabTraza);
         pestanas.TabPages.Add(tabEntregas);
+        var tabCarros = new TabPage("Carros con carga para entregar");
+        _gridCarros = new DataGridView { Dock = DockStyle.Fill };
+        TemaVisual.EstilizarGrid(_gridCarros);
+        _gridCarros.Columns.Add("Vehiculo", "Vehículo");
+        _gridCarros.Columns.Add("Almacen", "Almacén");
+        _gridCarros.Columns.Add("Modelo", "Modelo");
+        _gridCarros.Columns.Add("Peso", "Peso cargado / máx. (kg)");
+        _gridCarros.Columns.Add("Volumen", "Volumen / máx. (m³)");
+        _gridCarros.Columns.Add("Cantidad", "Paquetes");
+        _gridCarros.Columns.Add("Guias", "Guías a bordo");
+        _gridCarros.Columns["Guias"]!.FillWeight = 180;
+        tabCarros.Controls.Add(_gridCarros);
+
+        var tabEntregados = new TabPage("Pedidos entregados");
+        _gridEntregados = new DataGridView { Dock = DockStyle.Fill };
+        TemaVisual.EstilizarGrid(_gridEntregados);
+        _gridEntregados.Columns.Add("Guia", "Guía");
+        _gridEntregados.Columns.Add("Pedido", "Pedido");
+        _gridEntregados.Columns.Add("Origen", "Almacén origen");
+        _gridEntregados.Columns.Add("Destino", "Nodo destino");
+        _gridEntregados.Columns.Add("Vehiculo", "Vehículo que entregó");
+        _gridEntregados.Columns.Add("Estado", "Estado");
+        tabEntregados.Controls.Add(_gridEntregados);
+
         pestanas.TabPages.Add(tabMatriz);
+        pestanas.TabPages.Add(tabCarros);
+        pestanas.TabPages.Add(tabEntregados);
 
         tblResultados.Controls.Add(_lblResumen, 0, 0);
         tblResultados.Controls.Add(pestanas, 0, 1);
@@ -534,6 +575,7 @@ public sealed class ModuloRuteoControl : UserControl
     /// </summary>
     private bool ValidarSeleccionActual()
     {
+        _btnEntregar.Enabled = false;
         if (_cmbOrigen.SelectedItem is not NodoDistribucion origen || _cmbDestino.SelectedItem is not NodoDistribucion destino)
         {
             _btnCalcular.Enabled = false;
@@ -558,6 +600,78 @@ public sealed class ModuloRuteoControl : UserControl
         }
     }
 
+    /// <summary>
+    /// Habilita la entrega solo si hay ruta calculada, un camión del almacén de origen seleccionado y
+    /// al menos un paquete a bordo cuya parada está en esa ruta.
+    /// </summary>
+    private void ActualizarBotonEntregar()
+    {
+        _btnEntregar.Enabled = false;
+        if (_cmbOrigen.SelectedItem is not NodoDistribucion origen
+            || _cmbDestino.SelectedItem is not NodoDistribucion destino
+            || _cmbVehiculoEntrega.SelectedItem is not Vehiculo camion)
+            return;
+        if (_lienzo.Ruta is not { ExisteRuta: true })
+            return;
+
+        _btnEntregar.Enabled = _despachoRuta.PuedeEntregarEnRuta(camion.Id, origen.Id, destino.Id);
+    }
+
+    /// <summary>
+    /// Llena el selector de camiones con las unidades del almacén de origen elegido.
+    /// </summary>
+    private void RellenarVehiculosEntrega()
+    {
+        string? previo = (_cmbVehiculoEntrega.SelectedItem as Vehiculo)?.Id;
+        _cmbVehiculoEntrega.Items.Clear();
+        if (_cmbOrigen.SelectedItem is NodoDistribucion origen)
+        {
+            foreach (Vehiculo v in _almacen.ObtenerFlotaPorAlmacen(origen.Id))
+                _cmbVehiculoEntrega.Items.Add(v);
+        }
+        if (_cmbVehiculoEntrega.Items.Count == 0)
+            return;
+
+        int indice = 0;
+        for (int i = 0; i < _cmbVehiculoEntrega.Items.Count; i++)
+        {
+            if (_cmbVehiculoEntrega.Items[i] is Vehiculo v && v.Id == previo)
+            {
+                indice = i;
+                break;
+            }
+        }
+        _cmbVehiculoEntrega.SelectedIndex = indice;
+    }
+
+    /// <summary>
+    /// Entrega los paquetes del camión cuyas paradas están en la ruta calculada; el resto queda a bordo.
+    /// </summary>
+    private void EntregarPaquetes()
+    {
+        try
+        {
+            if (_cmbOrigen.SelectedItem is not NodoDistribucion origen
+                || _cmbDestino.SelectedItem is not NodoDistribucion destino
+                || _cmbVehiculoEntrega.SelectedItem is not Vehiculo camion)
+                throw new InvalidOperationException("Seleccione almacén, destino y camión.");
+
+            Pedido[] entregados = _despachoRuta.EntregarEnRuta(camion.Id, origen.Id, destino.Id);
+            _notificarCambioGlobal();
+            CalcularRuta();
+            MessageBox.Show(
+                this,
+                $"{entregados.Length} paquete(s) entregados por {camion.Id}. Quedan a bordo: {camion.CantidadPedidos}.",
+                "Entrega completada",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "No se pudo entregar", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
     private void CalcularRuta()
     {
         if (_cmbOrigen.SelectedItem is not NodoDistribucion origen || _cmbDestino.SelectedItem is not NodoDistribucion destino)
@@ -576,7 +690,8 @@ public sealed class ModuloRuteoControl : UserControl
 
             _lblResumen.ForeColor = ruta.ExisteRuta ? TemaVisual.Esmeralda : TemaVisual.Carmesi;
             _lblResumen.Text = ruta.Mensaje;
-            _txtHojaRuta.Text = ruta.HojaDeRutaTexto;
+            _txtHojaRuta.Text = _despachoRuta.DescribirPaquetesRuta(origen.Id, destino.Id)
+                + Environment.NewLine + ruta.HojaDeRutaTexto;
             _txtHojaRuta.SelectionStart = 0;
 
             _gridTraza.Rows.Clear();
@@ -592,6 +707,7 @@ public sealed class ModuloRuteoControl : UserControl
             }
 
             MostrarEntregasPorParada(ruta, origen.Id);
+            ActualizarBotonEntregar();
         }
         catch (Exception ex)
         {
@@ -664,6 +780,47 @@ public sealed class ModuloRuteoControl : UserControl
         ActualizarMatrizAdyacencia();
         _lienzo.Invalidate();
         ValidarSeleccionActual();
+        ActualizarTablasEntregas();
+    }
+
+    /// <summary>
+    /// Llena las tablas de carros con carga y de pedidos entregados.
+    /// </summary>
+    private void ActualizarTablasEntregas()
+    {
+        _gridCarros.Rows.Clear();
+        Vehiculo[] flota = _almacen.ObtenerVehiculosConCarga();
+        for (int i = 0; i < flota.Length; i++)
+        {
+            Vehiculo v = flota[i];
+            Pedido[] aBordo = v.ObtenerPedidosAsignados();
+            var guias = new string[aBordo.Length];
+            for (int j = 0; j < aBordo.Length; j++)
+                guias[j] = aBordo[j].Paquete.NumeroGuia;
+
+            _gridCarros.Rows.Add(
+                v.Id,
+                v.AlmacenId,
+                v.Modelo,
+                $"{v.CargaActualKg:F2} / {v.CapacidadMaximaKg:F1}",
+                $"{v.VolumenActualM3:F2} / {v.CapacidadMaximaM3:F1}",
+                aBordo.Length,
+                string.Join(", ", guias));
+        }
+
+        _gridEntregados.Rows.Clear();
+        Pedido[] entregados = _almacen.ObtenerPedidosEntregados();
+        for (int i = 0; i < entregados.Length; i++)
+        {
+            Pedido p = entregados[i];
+            _gridEntregados.Rows.Add(
+                p.Paquete.NumeroGuia,
+                p.Id,
+                p.NodoOrigenId,
+                p.NodoDestinoId,
+                p.VehiculoAsignadoId ?? "—",
+                p.Estado.ToString());
+        }
     }
 
     private void ActualizarMatrizAdyacencia()

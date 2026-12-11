@@ -79,7 +79,7 @@ internal static class DialogosRed
         var numKm = new NumericUpDown
         {
             Dock = DockStyle.Fill,
-            Minimum = 1,
+            Minimum = 0,
             Maximum = 5000,
             DecimalPlaces = 1,
             Increment = 5,

@@ -188,6 +188,25 @@ public sealed class SeleccionRutaInvalidaException : LogisticaException
 }
 
 /// <summary>
+/// Se lanza cuando se intenta revertir una operación que ya no puede deshacerse.
+/// </summary>
+public sealed class OperacionNoReversibleException : LogisticaException
+{
+    /// <summary>
+    /// Identificador de la guía cuya operación no puede revertirse.
+    /// </summary>
+    public string NumeroGuia { get; }
+
+    /// <summary>
+    /// Inicializa la excepción con la guía y el motivo de la restricción.
+    /// </summary>
+    public OperacionNoReversibleException(string numeroGuia, string message) : base(message)
+    {
+        NumeroGuia = numeroGuia;
+    }
+}
+
+/// <summary>
 /// Se lanza al intentar eliminar un nodo de la red que aún tiene paquetes activos asociados
 /// (almacenados físicamente en él o con destino hacia él). Indica si se requiere un nodo de reemplazo.
 /// </summary>
